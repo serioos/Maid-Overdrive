@@ -92,7 +92,7 @@ public final class VeinFinder {
             }
         }
         // Dig top-down so falling sand/gravel doesn't bury the maid
-        result.sort(Comparator.comparingInt(BlockPos::getY).reversed());
+        result.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
         return result;
     }
 

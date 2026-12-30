@@ -86,7 +86,7 @@ public final class TreeDetector {
 
         // Verify canopy: check a small halo around the top-most logs if direct adjacency missed leaves
         if (naturalLeavesFound < 2) {
-            int topY = visitedLogs.stream().mapToInt(BlockPos::getY).max().orElse(startPos.getY());
+            int topY = visitedLogs.stream().mapToInt(p -> p.getY()).max().orElse(startPos.getY());
             int checked = 0;
             for (BlockPos logPos : visitedLogs) {
                 if (logPos.getY() >= topY - 2 && checked < MAX_CANOPY_SCAN) {
@@ -110,7 +110,7 @@ public final class TreeDetector {
         }
 
         List<BlockPos> result = new ArrayList<>(visitedLogs);
-        result.sort(Comparator.comparingInt(BlockPos::getY).reversed());
+        result.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
         return result;
     }
 
