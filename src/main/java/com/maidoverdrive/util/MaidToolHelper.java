@@ -1,0 +1,146 @@
+package com.maidoverdrive.util;
+
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.config.MaidOverdriveConfig;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.items.IItemHandler;
+
+import java.util.function.Predicate;
+
+/**
+ * Smart tool selection, auto-swapping, durability protection, and drop-to-inventory block breaking.
+ */
+public final class MaidToolHelper {
+
+    public static boolean isUsableTool(ItemStack stack, Predicate<ItemStack> toolMatcher) {
+        if (stack.isEmpty() || !toolMatcher.test(stack)) {
+            return false;
+        }
+        int minDurability = MaidOverdriveConfig.TOOL_PROTECT_DURABILITY.get();
+        if (stack.isDamageableItem() && minDurability > 0) {
+            int remaining = stack.getMaxDamage() - stack.getDamageValue();
+            return remaining > minDurability;
+        }
+        return true;
+    }
+
+    public static boolean hasUsableAxe(EntityMaid maid) {
+        return hasUsableTool(maid, s -> s.getItem() instanceof AxeItem);
+    }
+
+    public static boolean hasUsablePickaxe(EntityMaid maid) {
+        return hasUsableTool(maid, s -> s.getItem() instanceof PickaxeItem);
+    }
+
+    public static boolean hasUsableShovel(EntityMaid maid) {
+        return hasUsableTool(maid, s -> s.getItem() instanceof ShovelItem);
+    }
+
+    public static boolean hasUsableTool(EntityMaid maid, Predicate<ItemStack> matcher) {
+        if (isUsableTool(maid.getMainHandItem(), matcher)) {
+            return true;
+        }
+        IItemHandler inv = maid.getAvailableInv(false);
+        for (int i = 0; i < inv.getSlots(); i++) {
+            if (isUsableTool(inv.getStackInSlot(i), matcher)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Ensures the maid is holding the best usable tool matching toolMatcher in her mainhand.
+     * Swaps cleanly with her backpack/inventory if needed.
+     */
+    public static boolean equipBestTool(EntityMaid maid, Predicate<ItemStack> toolMatcher) {
+        ItemStack current = maid.getMainHandItem();
+        if (isUsableTool(current, toolMatcher)) {
+            return true;
+        }
+        IItemHandler inv = maid.getAvailableInv(false);
+        int bestSlot = -1;
+        float bestScore = -1f;
+
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack candidate = inv.getStackInSlot(i);
+            if (!isUsableTool(candidate, toolMatcher)) continue;
+            float score = scoreTool(candidate);
+            if (score > bestScore) {
+                bestScore = score;
+                bestSlot = i;
+            }
+        }
+
+        if (bestSlot < 0) {
+            return false;
+        }
+
+        ItemStack extracted = inv.extractItem(bestSlot, 1, false);
+        if (extracted.isEmpty()) {
+            return false;
+        }
+        ItemStack oldMain = maid.getMainHandItem().copy();
+        maid.setItemInHand(InteractionHand.MAIN_HAND, extracted);
+        if (!oldMain.isEmpty()) {
+            ItemStack leftover = inv.insertItem(bestSlot, oldMain, false);
+            if (!leftover.isEmpty()) {
+                net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(inv, leftover, false);
+            }
+        }
+        return true;
+    }
+
+    private static float scoreTool(ItemStack stack) {
+        float score = 1.0f;
+        if (stack.getItem() instanceof DiggerItem digger) {
+            score += digger.getTier().getSpeed() * 2.0f + digger.getTier().getLevel() * 5.0f;
+        }
+        score += stack.getEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.BLOCK_EFFICIENCY) * 2.0f;
+        score += stack.getEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.BLOCK_FORTUNE) * 1.5f;
+        return score;
+    }
+
+    /**
+     * Breaks a block with the maid's mainhand tool, respecting tool harvest tiers, Fortune/Silk Touch,
+     * durability protection, sound/particles, and routing drops directly into the maid's inventory.
+     */
+    public static boolean breakBlockWithTool(ServerLevel level, EntityMaid maid, BlockPos pos) {
+        if (!maid.canDestroyBlock(pos)) {
+            return false;
+        }
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir() || state.getDestroySpeed(level, pos) < 0) {
+            return false;
+        }
+        ItemStack tool = maid.getMainHandItem();
+        if (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state)) {
+            return false;
+        }
+
+        BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
+        level.levelEvent(2001, pos, Block.getId(state));
+        maid.dropResourcesToMaidInv(state, level, pos, blockEntity, maid, tool);
+        boolean removed = level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        if (removed) {
+            maid.swing(InteractionHand.MAIN_HAND);
+            if (tool.isDamageableItem()) {
+                tool.hurtAndBreak(1, maid, m -> {
+                    m.broadcastBreakEvent(EquipmentSlot.MAINHAND);
+                    m.sendItemBreakMessage(tool);
+                });
+            }
+        }
+        return removed;
+    }
+
+    private MaidToolHelper() {}
+}

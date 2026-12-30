@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.maidoverdrive.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "maidoverdrive.refmap.json",
+  "mixins": [
+    "MixinMaidCheckRateTask",
+    "MixinMaidMoveToBlockTask"
+  ],
+  "client": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

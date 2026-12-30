@@ -1,0 +1,96 @@
+package com.maidoverdrive.ai.core;
+
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
+import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.config.MaidOverdriveConfig;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.behavior.Behavior;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Monitors maids that have an active walk target and detects stalls (less than 0.35 blocks
+ * of movement over 50 ticks). Clears the stale target, nudges the maid free, and temporarily
+ * blacklists the unreachable block so she immediately picks another valid target.
+ */
+public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
+    private static final Map<UUID, Map<BlockPos, Long>> TEMP_BLACKLIST = new ConcurrentHashMap<>();
+    private static final long BLACKLIST_TICKS = 300L; // 15 seconds
+
+    private Vec3 lastPos = Vec3.ZERO;
+    private int stuckTicks = 0;
+
+    public MaidStuckRecoveryBehavior() {
+        super(ImmutableMap.of(
+                MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_PRESENT
+        ), 60);
+    }
+
+    public static boolean isTemporarilyBlacklisted(EntityMaid maid, BlockPos pos, long gameTime) {
+        Map<BlockPos, Long> map = TEMP_BLACKLIST.get(maid.getUUID());
+        if (map == null || map.isEmpty()) return false;
+        Long expiry = map.get(pos);
+        if (expiry == null) return false;
+        if (gameTime >= expiry) {
+            map.remove(pos);
+            return false;
+        }
+        return true;
+    }
+
+    public static void blacklistBriefly(EntityMaid maid, BlockPos pos, long gameTime) {
+        Map<BlockPos, Long> map = TEMP_BLACKLIST.computeIfAbsent(maid.getUUID(), id -> new ConcurrentHashMap<>());
+        // Opportunistic cleanup
+        if (map.size() > 32) {
+            map.entrySet().removeIf(e -> gameTime >= e.getValue());
+        }
+        map.put(pos.immutable(), gameTime + BLACKLIST_TICKS);
+    }
+
+    @Override
+    protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
+        return MaidOverdriveConfig.ENABLE_STUCK_RECOVERY.get()
+                && !maid.isInSittingPose()
+                && !maid.isPassenger();
+    }
+
+    @Override
+    protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
+        lastPos = maid.position();
+        stuckTicks = 0;
+    }
+
+    @Override
+    protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
+        return maid.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET) && !maid.isInSittingPose();
+    }
+
+    @Override
+    protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
+        if (maid.position().distanceToSqr(lastPos) < 0.12) {
+            stuckTicks++;
+            if (stuckTicks == 25 && maid.onGround()) {
+                // Gentle hop in case she's snagged on a slab/carpet/step
+                maid.getJumpControl().jump();
+            }
+            if (stuckTicks >= 50) {
+                maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker ->
+                        blacklistBriefly(maid, tracker.currentBlockPosition(), gameTime));
+                maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                maid.getNavigation().stop();
+                stuckTicks = 0;
+            }
+        } else {
+            lastPos = maid.position();
+            stuckTicks = 0;
+        }
+    }
+}
