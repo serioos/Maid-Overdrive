@@ -175,7 +175,7 @@
   "gui.maidoverdrive.item_picker.title.trader": "Desired Trades (%s/%s)",
   "gui.maidoverdrive.item_picker.title.sorter": "Chest Filter (%s/%s)",
   "gui.maidoverdrive.item_picker.title.chest_filter": "Chest Filter (%s selected)",
-  "gui.maidoverdrive.item_picker.search_hint": "Search items by name or ID...",
+  "gui.maidoverdrive.item_picker.search_hint": "Search name",
   "gui.maidoverdrive.filter.title": "Maid Overdrive - Task Config",
   "gui.maidoverdrive.maid_config.auto_attack": "Auto-Attack",
   "gui.maidoverdrive.picker.from_chest": "From Chest",

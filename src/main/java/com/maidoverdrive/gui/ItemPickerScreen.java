@@ -18,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
@@ -52,7 +53,7 @@ public class ItemPickerScreen extends Screen {
         CHEST_FILTER
     }
 
-    private record ItemOption(String id, String displayName, String sortKey, String searchText, ItemStack icon, boolean priority) {}
+    private record ItemOption(String id, String displayName, String sortKey, String searchText, String modSearch, ItemStack icon, boolean priority) {}
 
     private static final Map<PickerMode, List<ItemOption>> OPTION_CACHE = new EnumMap<>(PickerMode.class);
 
@@ -132,8 +133,22 @@ public class ItemPickerScreen extends Screen {
         return built;
     }
 
+    private static String buildModSearchText(String namespace, Map<String, String> modNameCache) {
+        return modNameCache.computeIfAbsent(namespace, ns -> {
+            String nsLower = ns.toLowerCase(Locale.ROOT);
+            String displayName = ModList.get().getModContainerById(ns)
+                    .map(c -> c.getModInfo().getDisplayName())
+                    .orElse(ns);
+            String displayLower = displayName.toLowerCase(Locale.ROOT);
+            String compact = displayLower.replaceAll("[^a-z0-9]", "");
+            String nsCompact = nsLower.replaceAll("[^a-z0-9]", "");
+            return nsLower + " " + nsCompact + " " + displayLower + " " + compact;
+        });
+    }
+
     private static List<ItemOption> collectEligibleItems(PickerMode mode) {
         List<ItemOption> options = new ArrayList<>();
+        Map<String, String> modNameCache = new HashMap<>();
 
         if (mode == PickerMode.CRAFTER_RECIPES) {
             Minecraft mc = Minecraft.getInstance();
@@ -150,7 +165,7 @@ public class ItemPickerScreen extends Screen {
                     String name = out.getHoverName().getString();
                     String sortKey = name.toLowerCase(Locale.ROOT);
                     String search = sortKey + " " + idStr.toLowerCase(Locale.ROOT);
-                    options.add(new ItemOption(idStr, name, sortKey, search, out.copyWithCount(1), false));
+                    options.add(new ItemOption(idStr, name, sortKey, search, buildModSearchText(key.getNamespace(), modNameCache), out.copyWithCount(1), false));
                 }
             }
             options.sort(Comparator.comparing(ItemOption::sortKey));
@@ -168,7 +183,7 @@ public class ItemPickerScreen extends Screen {
             String sortKey = name.toLowerCase(Locale.ROOT);
             String search = sortKey + " " + idStr.toLowerCase(Locale.ROOT);
             boolean priority = (mode == PickerMode.TRADER_ITEMS) && COMMON_TRADER_ITEMS.contains(idStr);
-            options.add(new ItemOption(idStr, name, sortKey, search, icon, priority));
+            options.add(new ItemOption(idStr, name, sortKey, search, buildModSearchText(entry.getKey().location().getNamespace(), modNameCache), icon, priority));
         }
 
         options.sort((a, b) -> {
@@ -437,13 +452,30 @@ public class ItemPickerScreen extends Screen {
         }
     }
 
+    private static boolean matchesQuery(ItemOption opt, String[] terms) {
+        for (String term : terms) {
+            if (term.isEmpty()) continue;
+            if (term.startsWith("@")) {
+                String modTerm = term.substring(1);
+                if (modTerm.isEmpty()) continue;
+                if (!opt.modSearch().contains(modTerm)) {
+                    return false;
+                }
+            } else if (!opt.searchText().contains(term)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void refreshFiltered() {
         String query = this.searchBox != null ? this.searchBox.getValue().trim().toLowerCase(Locale.ROOT) : "";
+        String[] terms = query.isEmpty() ? new String[0] : query.split("\\s+");
         List<ItemOption> next = new ArrayList<>();
         for (ItemOption opt : allOptions) {
             if (selectedOnly && !selectedIds.contains(opt.id())) continue;
             if (previewPresetSet != null && !previewPresetSet.contains(opt.id())) continue;
-            if (query.isEmpty() || opt.searchText().contains(query)) {
+            if (terms.length == 0 || matchesQuery(opt, terms)) {
                 next.add(opt);
             }
         }
@@ -491,7 +523,7 @@ public class ItemPickerScreen extends Screen {
                 ChestFilterPresets.PresetTab tab = presetTabs.get(i);
                 int tx = getTabX(i);
                 int ty = getTabY(i);
-                boolean isHovered = mouseX >= tx - 2 && mouseX < tx + TAB_SIZE + 2
+                boolean isHovered = mouseX >= tx && mouseX < tx + TAB_SIZE
                         && mouseY >= ty && mouseY < ty + TAB_SIZE;
                 boolean isPreviewing = (previewPreset == tab);
                 int selCount = countSelectedInPreset(tab);
@@ -636,7 +668,7 @@ public class ItemPickerScreen extends Screen {
             for (int i = 0; i < presetTabs.size(); i++) {
                 int tx = getTabX(i);
                 int ty = getTabY(i);
-                if (mouseX >= tx - 2 && mouseX < tx + TAB_SIZE + 2
+                if (mouseX >= tx && mouseX < tx + TAB_SIZE
                         && mouseY >= ty && mouseY < ty + TAB_SIZE) {
                     handlePresetTabClick(presetTabs.get(i), button);
                     return true;

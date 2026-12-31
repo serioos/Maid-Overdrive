@@ -18,7 +18,8 @@ import java.util.*;
  * Dynamic, mod-aware preset filter categories for the Chest Filter menu's vertical colorful
  * index tabs. Automatically scans all registered vanilla and modded items/blocks using Forge
  * and vanilla tags, live recipe inspection (smoking/campfire/smelting), furnace burn times,
- * item/block class hierarchies, and registry path heuristics, caching results per session.
+ * item/block class hierarchies, and word-token registry path heuristics, with strict cross-category
+ * guards so gear, spawn eggs, food, and blocks stay in their intended categories.
  */
 public final class ChestFilterPresets {
 
@@ -32,11 +33,13 @@ public final class ChestFilterPresets {
 
     private static final Map<String, TagKey<Item>> FORGE_TAG_CACHE = new HashMap<>();
     private static final Map<String, TagKey<Item>> MC_TAG_CACHE = new HashMap<>();
+
     // Forge item tags (vanilla + modded)
     private static final TagKey<Item> TAG_FORGE_PLATES = forgeTag("plates");
     private static final TagKey<Item> TAG_FORGE_GEARS = forgeTag("gears");
     private static final TagKey<Item> TAG_FORGE_WIRES = forgeTag("wires");
     private static final TagKey<Item> TAG_FORGE_ALLOYS = forgeTag("alloys");
+    private static final TagKey<Item> TAG_FORGE_SHEETS = forgeTag("sheets");
     private static final TagKey<Item> TAG_FORGE_RAW_MATERIALS = forgeTag("raw_materials");
     private static final TagKey<Item> TAG_FORGE_LOGS = forgeTag("logs");
     private static final TagKey<Item> TAG_FORGE_PLANKS = forgeTag("planks");
@@ -44,6 +47,7 @@ public final class ChestFilterPresets {
     private static final TagKey<Item> TAG_FORGE_SAPLINGS = forgeTag("saplings");
     private static final TagKey<Item> TAG_FORGE_WORKBENCHES = forgeTag("workbenches");
     private static final TagKey<Item> TAG_FORGE_RAW_FISHES = forgeTag("raw_fishes");
+    private static final TagKey<Item> TAG_FORGE_RAW_MEATS = forgeTag("raw_meats");
     private static final TagKey<Item> TAG_FORGE_MILK = forgeTag("milk");
     private static final TagKey<Item> TAG_FORGE_DOUGH = forgeTag("dough");
     private static final TagKey<Item> TAG_FORGE_FLOUR = forgeTag("flour");
@@ -56,6 +60,21 @@ public final class ChestFilterPresets {
     private static final TagKey<Item> TAG_FORGE_COAL_COKE = forgeTag("coal_coke");
     private static final TagKey<Item> TAG_FORGE_FUELS = forgeTag("fuels");
     private static final TagKey<Item> TAG_FORGE_STAINED_GLASS = forgeTag("stained_glass");
+
+    private static final Set<String> RAW_ORE_METAL_TOKENS = Set.of(
+            "iron", "gold", "copper", "tin", "silver", "lead", "zinc", "nickel", "osmium",
+            "uranium", "aluminum", "aluminium", "platinum", "cobalt", "tungsten", "titanium",
+            "mithril", "mythril", "orichalcum", "adamantite", "chromium", "iridium", "bismuth",
+            "antimony", "steel", "bronze", "brass", "electrum", "invar", "constantan",
+            "signalum", "lumium", "enderium", "netherite", "allthemodium", "vibranium", "unobtainium",
+            "ore", "metal"
+    );
+
+    private static final Set<String> NON_RESOURCE_STORAGE_BLOCKS = Set.of(
+            "hay_block", "dried_kelp_block", "bone_block", "slime_block", "honey_block",
+            "coal_block", "charcoal_block", "bamboo_block", "melon", "nether_wart_block",
+            "warped_wart_block", "moss_block", "snow_block"
+    );
 
     private static final Set<String> RAW_COOKING_INGREDIENT_PATHS = Set.of(
             "egg", "sugar", "wheat", "cocoa_beans", "milk_bucket", "honeycomb", "honey_bottle",
@@ -73,14 +92,12 @@ public final class ChestFilterPresets {
             "minecraft:blaze_rod", "minecraft:blaze_powder", "minecraft:ghast_tear",
             "minecraft:magma_cream", "minecraft:slime_ball", "minecraft:phantom_membrane",
             "minecraft:shulker_shell", "minecraft:wither_skeleton_skull", "minecraft:nether_star",
-            "minecraft:prismarine_shard", "minecraft:prismarine_crystals", "minecraft:ink_sac",
-            "minecraft:glow_ink_sac", "minecraft:arrow", "minecraft:spectral_arrow",
+            "minecraft:prismarine_shard", "minecraft:prismarine_crystals",
+            "minecraft:arrow", "minecraft:spectral_arrow",
             "minecraft:sculk_catalyst", "minecraft:echo_shard", "minecraft:totem_of_undying",
-            "minecraft:emerald", "minecraft:leather", "minecraft:rabbit_hide", "minecraft:rabbit_foot",
-            "minecraft:feather", "minecraft:wither_rose", "minecraft:dragon_breath",
+            "minecraft:wither_rose", "minecraft:dragon_breath",
             "minecraft:skeleton_skull", "minecraft:zombie_head", "minecraft:creeper_head",
-            "minecraft:piglin_head", "minecraft:nautilus_shell", "minecraft:heart_of_the_sea",
-            "minecraft:scute", "minecraft:honeycomb", "minecraft:goat_horn"
+            "minecraft:piglin_head", "minecraft:dragon_head", "minecraft:nautilus_shell"
     );
 
     private static final Set<String> BREWING_INGREDIENT_IDS = Set.of(
@@ -89,21 +106,27 @@ public final class ChestFilterPresets {
             "minecraft:fermented_spider_eye", "minecraft:spider_eye", "minecraft:sugar",
             "minecraft:glistering_melon_slice", "minecraft:golden_carrot", "minecraft:pufferfish",
             "minecraft:magma_cream", "minecraft:ghast_tear", "minecraft:rabbit_foot",
-            "minecraft:phantom_membrane", "minecraft:turtle_helmet", "minecraft:glass_bottle",
+            "minecraft:phantom_membrane", "minecraft:glass_bottle",
             "minecraft:brewing_stand", "minecraft:cauldron"
     );
 
     private static final Set<String> PRECIOUS_RESOURCE_IDS = Set.of(
-            "minecraft:netherite_scrap", "minecraft:netherite_upgrade_smithing_template",
-            "minecraft:amethyst_shard", "minecraft:amethyst_block", "minecraft:quartz",
-            "minecraft:quartz_block", "minecraft:prismarine_shard", "minecraft:prismarine_crystals",
-            "minecraft:echo_shard", "minecraft:heart_of_the_sea", "minecraft:nether_star",
-            "minecraft:lapis_lazuli", "minecraft:lapis_block", "minecraft:redstone",
-            "minecraft:redstone_block", "minecraft:glowstone_dust", "minecraft:glowstone",
-            "minecraft:flint", "minecraft:clay_ball", "minecraft:brick", "minecraft:nether_brick",
-            "minecraft:copper_ingot", "minecraft:iron_ingot", "minecraft:gold_ingot",
-            "minecraft:netherite_ingot", "minecraft:diamond", "minecraft:emerald",
-            "minecraft:coal", "minecraft:charcoal"
+            "minecraft:netherite_scrap", "minecraft:amethyst_shard", "minecraft:amethyst_block",
+            "minecraft:quartz", "minecraft:quartz_block", "minecraft:prismarine_shard",
+            "minecraft:prismarine_crystals", "minecraft:echo_shard", "minecraft:heart_of_the_sea",
+            "minecraft:nether_star", "minecraft:lapis_lazuli", "minecraft:lapis_block",
+            "minecraft:redstone", "minecraft:redstone_block", "minecraft:glowstone_dust",
+            "minecraft:glowstone", "minecraft:flint", "minecraft:clay_ball", "minecraft:brick",
+            "minecraft:nether_brick", "minecraft:copper_ingot", "minecraft:iron_ingot",
+            "minecraft:gold_ingot", "minecraft:netherite_ingot", "minecraft:diamond",
+            "minecraft:emerald", "minecraft:coal", "minecraft:charcoal",
+            "minecraft:iron_block", "minecraft:gold_block", "minecraft:diamond_block",
+            "minecraft:emerald_block", "minecraft:netherite_block", "minecraft:copper_block"
+    );
+
+    private static final Set<String> NON_ROCK_STONE_BLOCKS = Set.of(
+            "grindstone", "lodestone", "stonecutter", "glowstone", "redstone_block",
+            "redstone_lamp", "redstone_ore", "deepslate_redstone_ore"
     );
 
     private static volatile List<PresetTab> cachedPresets = null;
@@ -130,6 +153,34 @@ public final class ChestFilterPresets {
     private static TagKey<Item> mcTag(String path) {
         return MC_TAG_CACHE.computeIfAbsent(path,
                 k -> TagKey.create(Registries.ITEM, new ResourceLocation("minecraft", k)));
+    }
+
+    private static Set<String> splitTokens(String path) {
+        String[] parts = path.split("_");
+        if (parts.length == 1) {
+            return Set.of(parts[0]);
+        }
+        Set<String> set = new HashSet<>(parts.length * 2);
+        Collections.addAll(set, parts);
+        return set;
+    }
+
+    private static boolean hasAnyToken(Set<String> tokens, String... candidates) {
+        for (String c : candidates) {
+            if (tokens.contains(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAnyToken(Set<String> tokens, Set<String> candidates) {
+        for (String token : tokens) {
+            if (candidates.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<PresetTab> buildPresets() {
@@ -164,31 +215,67 @@ public final class ChestFilterPresets {
             ResourceLocation rl = entry.getKey().location();
             String id = rl.toString();
             String path = rl.getPath().toLowerCase(Locale.ROOT);
+            Set<String> tokens = splitTokens(path);
             ItemStack stack = new ItemStack(item);
             Block block = (item instanceof BlockItem bi) ? bi.getBlock() : null;
 
-            if (isResource(item, stack, block, id, path)) buckets.get("resources").add(id);
-            if (isOre(item, stack, block, path)) buckets.get("ores").add(id);
-            if (isFuel(item, stack, block, path)) buckets.get("fuel").add(id);
-            if (isLog(stack, path)) buckets.get("logs").add(id);
-            if (isPlank(stack, path)) buckets.get("planks").add(id);
-            if (isRock(stack, block, path)) buckets.get("rocks").add(id);
-            if (isDirtOrSand(stack, block, path)) buckets.get("dirt_sand").add(id);
-            if (isBuildingBlock(stack, block, path)) buckets.get("blocks").add(id);
-            if (isFurniture(item, stack, block, path)) buckets.get("furniture").add(id);
-            if (isRedstone(item, stack, block, path)) buckets.get("redstone").add(id);
-            if (isRawFood(item, stack, path, cookableRawItems)) buckets.get("raw_food").add(id);
-            if (isCookedFood(item, stack, path, cookableRawItems, cookedOutputItems)) buckets.get("food").add(id);
-            if (isProduce(item, stack, block, path)) buckets.get("produce").add(id);
-            if (isHostileDrop(stack, id, path)) buckets.get("drops").add(id);
-            if (isFlora(stack, block, path)) buckets.get("flora").add(id);
-            if (isSapling(stack, block, path)) buckets.get("saplings").add(id);
-            if (isSpawnEgg(item, path)) buckets.get("eggs").add(id);
-            if (isGearOrTool(item, stack, path)) buckets.get("gear").add(id);
-            if (isPotionOrBrewing(item, id, path)) buckets.get("potions").add(id);
-            if (isBookOrMagic(item, stack, id, path)) buckets.get("books_magic").add(id);
-            if (isDyeOrColor(item, stack, block, path)) buckets.get("dyes_colors").add(id);
-            if (isNetherOrEnd(id, path)) buckets.get("nether_end").add(id);
+            // Evaluate exclusive primary item classes up front so gear, spawn eggs, potions,
+            // and books never bleed into unrelated categories (like Flora, Furniture, or Ores).
+            boolean spawnEgg = isSpawnEgg(item, path);
+            boolean gear = !spawnEgg && isGearOrTool(item, stack, block, path, tokens);
+            boolean potion = !spawnEgg && !gear && isPotionItem(item);
+            boolean ore = !spawnEgg && !gear && !potion && isOre(item, stack, block, path, tokens, cookableRawItems);
+            boolean log = !spawnEgg && !gear && isLog(stack, block, path);
+            boolean plank = !spawnEgg && !gear && isPlank(stack, path);
+            boolean sapling = !spawnEgg && !gear && isSapling(stack, block, path);
+            boolean flora = !spawnEgg && !gear && !sapling && isFlora(stack, block, path);
+            boolean furniture = !spawnEgg && !gear && !potion && isFurniture(item, stack, block, path, tokens);
+            boolean buildingBlock = !spawnEgg && !gear && !ore && !log && !sapling && !flora && !furniture
+                    && isBuildingBlock(stack, block, path);
+            boolean rock = !spawnEgg && !gear && !ore && !buildingBlock && !furniture
+                    && isRock(stack, block, path);
+            boolean dirtSand = !spawnEgg && !gear && !ore && !buildingBlock
+                    && isDirtOrSand(stack, block, path);
+            boolean redstone = !spawnEgg && !gear && !ore && isRedstone(item, stack, block, path, tokens);
+            boolean dyeColor = !spawnEgg && !gear && !potion && isDyeOrColor(item, stack, block, path);
+            boolean rawFood = !spawnEgg && !gear && !potion && !ore
+                    && isRawFood(item, stack, block, path, tokens, cookableRawItems);
+            boolean cookedFood = !spawnEgg && !gear && !potion && !ore
+                    && isCookedFood(item, stack, path, tokens, cookableRawItems, cookedOutputItems);
+            boolean produce = !spawnEgg && !gear && !potion && !furniture && !buildingBlock
+                    && isProduce(item, stack, block, path);
+            boolean resource = !spawnEgg && !gear && !potion && !ore
+                    && isResource(item, stack, block, id, path, tokens);
+            boolean fuel = !spawnEgg && !gear && !potion && !ore && !log && !plank && !sapling
+                    && !flora && !buildingBlock && !furniture && !dyeColor && !rawFood && !cookedFood
+                    && isFuel(item, stack, block, path, tokens);
+            boolean drop = !spawnEgg && !gear && !potion && isHostileDrop(stack, block, id, path, tokens);
+            boolean potionOrBrewing = !spawnEgg && !gear && (potion || isBrewingItem(id, path, tokens));
+            boolean bookMagic = !spawnEgg && !gear && !potion && isBookOrMagic(item, stack, id, path);
+            boolean netherEnd = !spawnEgg && !gear && !potion && isNetherOrEnd(id, path, tokens);
+
+            if (resource) buckets.get("resources").add(id);
+            if (ore) buckets.get("ores").add(id);
+            if (fuel) buckets.get("fuel").add(id);
+            if (log) buckets.get("logs").add(id);
+            if (plank) buckets.get("planks").add(id);
+            if (rock) buckets.get("rocks").add(id);
+            if (dirtSand) buckets.get("dirt_sand").add(id);
+            if (buildingBlock) buckets.get("blocks").add(id);
+            if (furniture) buckets.get("furniture").add(id);
+            if (redstone) buckets.get("redstone").add(id);
+            if (rawFood) buckets.get("raw_food").add(id);
+            if (cookedFood) buckets.get("food").add(id);
+            if (produce) buckets.get("produce").add(id);
+            if (drop) buckets.get("drops").add(id);
+            if (flora) buckets.get("flora").add(id);
+            if (sapling) buckets.get("saplings").add(id);
+            if (spawnEgg) buckets.get("eggs").add(id);
+            if (gear) buckets.get("gear").add(id);
+            if (potionOrBrewing) buckets.get("potions").add(id);
+            if (bookMagic) buckets.get("books_magic").add(id);
+            if (dyeColor) buckets.get("dyes_colors").add(id);
+            if (netherEnd) buckets.get("nether_end").add(id);
         }
 
         for (List<String> list : buckets.values()) {
@@ -253,20 +340,80 @@ public final class ChestFilterPresets {
 
     // ==================== Category Matchers (Vanilla + Modded) ====================
 
-    private static boolean isResource(Item item, ItemStack stack, Block block, String id, String path) {
+    private static boolean isSpawnEgg(Item item, String path) {
+        return item instanceof SpawnEggItem || path.endsWith("_spawn_egg");
+    }
+
+    private static boolean isPotionItem(Item item) {
+        return item instanceof PotionItem || item instanceof TippedArrowItem;
+    }
+
+    private static boolean isGearOrTool(Item item, ItemStack stack, Block block, String path, Set<String> tokens) {
+        if (item instanceof ArmorItem
+                || item instanceof TieredItem
+                || item instanceof BowItem
+                || item instanceof CrossbowItem
+                || item instanceof ShieldItem
+                || item instanceof TridentItem
+                || item instanceof ShearsItem
+                || item instanceof FishingRodItem
+                || item instanceof FlintAndSteelItem
+                || item instanceof ElytraItem
+                || item instanceof HorseArmorItem
+                || item instanceof SpyglassItem
+                || item instanceof BrushItem) {
+            return true;
+        }
+        // Wearable non-block equipment (e.g., modded crowns, hats, accessories implementing Equipable)
+        if (block == null && item instanceof Equipable) {
+            return true;
+        }
+        if (block == null && (stack.is(forgeTag("tools"))
+                || stack.is(forgeTag("armors"))
+                || stack.is(forgeTag("shears"))
+                || stack.is(mcTag("swords"))
+                || stack.is(mcTag("axes"))
+                || stack.is(mcTag("pickaxes"))
+                || stack.is(mcTag("shovels"))
+                || stack.is(mcTag("hoes")))) {
+            return true;
+        }
+        if (block != null) {
+            return false;
+        }
+        return path.endsWith("_sword") || path.endsWith("_pickaxe") || path.endsWith("_axe")
+                || path.endsWith("_shovel") || path.endsWith("_hoe")
+                || path.endsWith("_helmet") || path.endsWith("_chestplate")
+                || path.endsWith("_leggings") || path.endsWith("_boots")
+                || path.endsWith("_armor") || path.endsWith("_cuirass") || path.endsWith("_greaves")
+                || path.endsWith("_pauldrons") || path.endsWith("_gauntlet") || path.endsWith("_gauntlets")
+                || path.endsWith("_bow") || path.endsWith("_crossbow") || path.endsWith("_shield")
+                || path.endsWith("_spear") || path.endsWith("_dagger") || path.endsWith("_katana")
+                || path.endsWith("_halberd") || path.endsWith("_scythe") || path.endsWith("_greatsword")
+                || path.endsWith("_mace") || path.endsWith("_warhammer") || path.endsWith("_rapier")
+                || path.endsWith("_crown") || path.endsWith("_hat") || path.endsWith("_mask")
+                || tokens.contains("chestplate") || tokens.contains("leggings");
+    }
+
+    private static boolean isResource(Item item, ItemStack stack, Block block, String id, String path, Set<String> tokens) {
         if (PRECIOUS_RESOURCE_IDS.contains(id)) return true;
         if (stack.is(forgeTag("ingots"))
                 || stack.is(forgeTag("gems"))
                 || stack.is(forgeTag("nuggets"))
-                || stack.is(forgeTag("storage_blocks"))
                 || stack.is(forgeTag("dusts"))
                 || stack.is(forgeTag("nether_stars"))
                 || stack.is(TAG_FORGE_PLATES)
                 || stack.is(TAG_FORGE_GEARS)
                 || stack.is(TAG_FORGE_WIRES)
-                || stack.is(TAG_FORGE_ALLOYS)) {
-            // Exclude raw ore storage blocks if they belong primarily in Ores (keep metal/gem blocks)
-            return !path.startsWith("raw_") && !path.contains("_raw_");
+                || stack.is(TAG_FORGE_ALLOYS)
+                || stack.is(TAG_FORGE_SHEETS)) {
+            return !tokens.contains("raw");
+        }
+        if (stack.is(forgeTag("storage_blocks"))) {
+            return !tokens.contains("raw") && !NON_RESOURCE_STORAGE_BLOCKS.contains(path);
+        }
+        if (block != null) {
+            return path.equals("ancient_debris");
         }
         return path.endsWith("_ingot")
                 || path.endsWith("_nugget")
@@ -275,57 +422,75 @@ public final class ChestFilterPresets {
                 || path.endsWith("_shard")
                 || path.endsWith("_dust")
                 || path.endsWith("_plate")
+                || path.endsWith("_sheet")
                 || path.endsWith("_gear")
-                || path.endsWith("_alloy")
-                || path.equals("ancient_debris");
+                || path.endsWith("_wire")
+                || path.endsWith("_alloy");
     }
 
-    private static boolean isOre(Item item, ItemStack stack, Block block, String path) {
+    private static boolean isOre(Item item, ItemStack stack, Block block, String path, Set<String> tokens,
+                                 Set<Item> cookableRawItems) {
+        if (item.isEdible() || cookableRawItems.contains(item)) {
+            return false;
+        }
         if (stack.is(forgeTag("ores")) || stack.is(TAG_FORGE_RAW_MATERIALS)) {
             return true;
         }
-        return path.endsWith("_ore")
-                || path.contains("_ore_")
-                || path.startsWith("raw_")
-                || path.contains("_raw_")
-                || path.startsWith("crushed_raw_")
-                || path.equals("ancient_debris");
+        if (stack.is(forgeTag("storage_blocks")) && tokens.contains("raw")) {
+            return true;
+        }
+        if (path.endsWith("_ore") || tokens.contains("ore") || path.equals("ancient_debris")
+                || path.startsWith("crushed_raw_")) {
+            return true;
+        }
+        // Only treat raw_<name> as raw ore if it is a known metal/mineral or raw storage block
+        if (path.startsWith("raw_") && (block != null || hasAnyToken(tokens, RAW_ORE_METAL_TOKENS))) {
+            return true;
+        }
+        return false;
     }
 
-    private static boolean isFuel(Item item, ItemStack stack, Block block, String path) {
-        if (stack.is(mcTag("coals")) || stack.is(TAG_FORGE_COAL_COKE) || stack.is(TAG_FORGE_FUELS)) {
+    private static boolean isFuel(Item item, ItemStack stack, Block block, String path, Set<String> tokens) {
+        if (stack.is(mcTag("coals")) || stack.is(TAG_FORGE_COAL_COKE) || stack.is(TAG_FORGE_FUELS)
+                || stack.is(forgeTag("storage_blocks/coal")) || stack.is(forgeTag("storage_blocks/charcoal"))) {
             return true;
         }
         if (item == Items.COAL_BLOCK || item == Items.LAVA_BUCKET || item == Items.BLAZE_ROD
                 || item == Items.DRIED_KELP_BLOCK) {
             return true;
         }
-        if (path.contains("coal") || path.contains("charcoal") || path.contains("coke")
-                || path.endsWith("_fuel") || path.startsWith("fuel_")) {
-            return !path.endsWith("_ore");
-        }
-        // Detect modded dedicated fuels via Forge burn time while excluding wooden building blocks/tools
-        int burnTime = ForgeHooks.getBurnTime(stack, RecipeType.SMELTING);
-        if (burnTime >= 400) {
-            if (isLog(stack, path) || isPlank(stack, path) || isSapling(stack, block, path)
-                    || isBuildingBlock(stack, block, path) || isFurniture(item, stack, block, path)
-                    || isGearOrTool(item, stack, path) || isDyeOrColor(item, stack, block, path)) {
-                return false;
-            }
+        if (hasAnyToken(tokens, "coal", "charcoal", "coke", "fuel", "peat", "briquette")) {
             return true;
         }
-        return false;
+        // Detect modded dedicated fuels via Forge burn time while excluding boats & wooden misc items
+        if (item instanceof BoatItem) {
+            return false;
+        }
+        int burnTime = ForgeHooks.getBurnTime(stack, RecipeType.SMELTING);
+        return burnTime >= 400;
     }
 
-    private static boolean isLog(ItemStack stack, String path) {
+    private static boolean isLog(ItemStack stack, Block block, String path) {
+        if (block == null) {
+            return false;
+        }
         if (stack.is(mcTag("logs")) || stack.is(TAG_FORGE_LOGS)) {
             return true;
+        }
+        if (block instanceof StairBlock || block instanceof SlabBlock || block instanceof FenceBlock
+                || block instanceof FenceGateBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
+                || block instanceof ButtonBlock || block instanceof BasePressurePlateBlock
+                || block instanceof SaplingBlock || block instanceof LeavesBlock) {
+            return false;
         }
         return path.endsWith("_log") || path.endsWith("_stem")
                 || path.endsWith("_wood") || path.endsWith("_hyphae") || path.endsWith("_trunk");
     }
 
     private static boolean isPlank(ItemStack stack, String path) {
+        if (path.equals("debug_stick")) {
+            return false;
+        }
         return stack.is(mcTag("planks"))
                 || stack.is(TAG_FORGE_PLANKS)
                 || stack.is(forgeTag("rods/wooden"))
@@ -335,6 +500,20 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isRock(ItemStack stack, Block block, String path) {
+        if (block == null || NON_ROCK_STONE_BLOCKS.contains(path)) {
+            return false;
+        }
+        if (block instanceof StairBlock || block instanceof SlabBlock || block instanceof WallBlock
+                || block instanceof FenceBlock || block instanceof FenceGateBlock || block instanceof DoorBlock
+                || block instanceof TrapDoorBlock || block instanceof ButtonBlock
+                || block instanceof BasePressurePlateBlock) {
+            return false;
+        }
+        if (path.endsWith("_bricks") || path.endsWith("_tiles") || path.endsWith("_pillar")
+                || path.startsWith("polished_") || path.startsWith("chiseled_")
+                || path.startsWith("cut_") || path.startsWith("cracked_")) {
+            return false;
+        }
         if (stack.is(forgeTag("stone"))
                 || stack.is(forgeTag("cobblestone"))
                 || stack.is(forgeTag("netherrack"))
@@ -344,7 +523,6 @@ public final class ChestFilterPresets {
                 || stack.is(mcTag("stone_crafting_materials"))) {
             return true;
         }
-        if (block == null) return false;
         return path.equals("stone") || path.equals("cobblestone") || path.equals("mossy_cobblestone")
                 || path.equals("deepslate") || path.equals("cobbled_deepslate")
                 || path.equals("granite") || path.equals("diorite") || path.equals("andesite")
@@ -357,10 +535,15 @@ public final class ChestFilterPresets {
                 || path.endsWith("_granite") || path.endsWith("_diorite") || path.endsWith("_andesite")
                 || path.endsWith("_basalt") || path.endsWith("_blackstone") || path.endsWith("_sandstone")
                 || path.endsWith("_limestone") || path.endsWith("_marble") || path.endsWith("_slate")
-                || path.endsWith("_shale") || path.endsWith("_tuff") || path.endsWith("_netherrack");
+                || path.endsWith("_shale") || path.endsWith("_tuff") || path.endsWith("_netherrack")
+                || path.endsWith("_gneiss") || path.endsWith("_gabbro") || path.endsWith("_rhyolite")
+                || path.endsWith("_schist") || path.endsWith("_jasper") || path.endsWith("_travertine");
     }
 
     private static boolean isDirtOrSand(ItemStack stack, Block block, String path) {
+        if (block == null || path.endsWith("sandstone")) {
+            return false;
+        }
         if (stack.is(mcTag("dirt"))
                 || stack.is(mcTag("sand"))
                 || stack.is(forgeTag("sand"))
@@ -368,7 +551,6 @@ public final class ChestFilterPresets {
                 || stack.is(TAG_FORGE_DIRT)) {
             return true;
         }
-        if (block == null) return false;
         return path.equals("dirt") || path.equals("coarse_dirt") || path.equals("rooted_dirt")
                 || path.equals("grass_block") || path.equals("podzol") || path.equals("mycelium")
                 || path.equals("dirt_path") || path.equals("farmland") || path.equals("mud")
@@ -379,7 +561,7 @@ public final class ChestFilterPresets {
                 || path.equals("snow") || path.equals("snow_block") || path.equals("moss_block")
                 || path.endsWith("_dirt") || path.endsWith("_sand") || path.endsWith("_soil")
                 || path.endsWith("_gravel") || path.endsWith("_mud") || path.endsWith("_silt")
-                || path.endsWith("_loam") || path.endsWith("_turf");
+                || path.endsWith("_loam") || path.endsWith("_turf") || path.endsWith("_grass_block");
     }
 
     private static boolean isBuildingBlock(ItemStack stack, Block block, String path) {
@@ -404,7 +586,9 @@ public final class ChestFilterPresets {
                 || block instanceof DoorBlock
                 || block instanceof TrapDoorBlock
                 || block instanceof IronBarsBlock
-                || block instanceof ChainBlock) {
+                || block instanceof ChainBlock
+                || block instanceof AbstractGlassBlock
+                || block instanceof StainedGlassPaneBlock) {
             return true;
         }
         return path.endsWith("_bricks") || path.endsWith("_brick")
@@ -419,7 +603,15 @@ public final class ChestFilterPresets {
                 || path.startsWith("cracked_") || path.startsWith("mossy_");
     }
 
-    private static boolean isFurniture(Item item, ItemStack stack, Block block, String path) {
+    private static boolean isFurniture(Item item, ItemStack stack, Block block, String path, Set<String> tokens) {
+        if (item instanceof BedItem || item instanceof SignItem || item instanceof HangingSignItem
+                || item instanceof BannerItem || item instanceof ArmorStandItem
+                || item instanceof ItemFrameItem || item instanceof HangingEntityItem) {
+            return true;
+        }
+        if (block == null) {
+            return false;
+        }
         if (stack.is(forgeTag("chests"))
                 || stack.is(forgeTag("barrels"))
                 || stack.is(forgeTag("bookshelves"))
@@ -431,57 +623,48 @@ public final class ChestFilterPresets {
                 || stack.is(mcTag("candles"))) {
             return true;
         }
-        if (item instanceof BedItem || item instanceof SignItem || item instanceof HangingSignItem
-                || item instanceof BannerItem || item instanceof ArmorStandItem
-                || item instanceof ItemFrameItem || item instanceof HangingEntityItem) {
+        if (block instanceof CraftingTableBlock
+                || block instanceof AbstractFurnaceBlock
+                || block instanceof AnvilBlock
+                || block instanceof ChestBlock
+                || block instanceof EnderChestBlock
+                || block instanceof BarrelBlock
+                || block instanceof ShulkerBoxBlock
+                || block instanceof CampfireBlock
+                || block instanceof LanternBlock
+                || block instanceof TorchBlock
+                || block instanceof LadderBlock
+                || block instanceof ScaffoldingBlock
+                || block instanceof BrewingStandBlock
+                || block instanceof EnchantmentTableBlock
+                || block instanceof GrindstoneBlock
+                || block instanceof StonecutterBlock
+                || block instanceof CartographyTableBlock
+                || block instanceof FletchingTableBlock
+                || block instanceof LoomBlock
+                || block instanceof SmithingTableBlock
+                || block instanceof LecternBlock
+                || block instanceof ComposterBlock
+                || block instanceof AbstractCauldronBlock
+                || block instanceof BellBlock
+                || block instanceof BeaconBlock
+                || block instanceof ConduitBlock
+                || block instanceof JukeboxBlock
+                || block instanceof NoteBlock
+                || block instanceof FlowerPotBlock
+                || block instanceof BedBlock
+                || block instanceof BannerBlock
+                || block instanceof CandleBlock) {
             return true;
         }
-        if (block != null) {
-            if (block instanceof CraftingTableBlock
-                    || block instanceof AbstractFurnaceBlock
-                    || block instanceof AnvilBlock
-                    || block instanceof ChestBlock
-                    || block instanceof EnderChestBlock
-                    || block instanceof BarrelBlock
-                    || block instanceof ShulkerBoxBlock
-                    || block instanceof CampfireBlock
-                    || block instanceof LanternBlock
-                    || block instanceof TorchBlock
-                    || block instanceof LadderBlock
-                    || block instanceof ScaffoldingBlock
-                    || block instanceof BrewingStandBlock
-                    || block instanceof EnchantmentTableBlock
-                    || block instanceof GrindstoneBlock
-                    || block instanceof StonecutterBlock
-                    || block instanceof CartographyTableBlock
-                    || block instanceof FletchingTableBlock
-                    || block instanceof LoomBlock
-                    || block instanceof SmithingTableBlock
-                    || block instanceof LecternBlock
-                    || block instanceof ComposterBlock
-                    || block instanceof AbstractCauldronBlock
-                    || block instanceof BellBlock
-                    || block instanceof BeaconBlock
-                    || block instanceof ConduitBlock
-                    || block instanceof JukeboxBlock
-                    || block instanceof NoteBlock
-                    || block instanceof FlowerPotBlock
-                    || block instanceof BedBlock
-                    || block instanceof BannerBlock
-                    || block instanceof CandleBlock) {
-                return true;
-            }
-        }
-        return path.contains("table") || path.contains("chair") || path.contains("stool")
-                || path.contains("cabinet") || path.contains("drawer") || path.contains("shelf")
-                || path.contains("bookshelf") || path.contains("crate") || path.contains("barrel")
-                || path.contains("chest") || path.contains("furnace") || path.contains("anvil")
-                || path.contains("lantern") || path.contains("lamp") || path.contains("sofa")
-                || path.contains("couch") || path.contains("desk") || path.contains("counter")
-                || path.equals("torch") || path.equals("soul_torch") || path.equals("end_rod");
+        return hasAnyToken(tokens,
+                "table", "workbench", "chair", "stool", "bench", "cabinet", "drawer", "drawers",
+                "shelf", "bookshelf", "crate", "barrel", "chest", "furnace", "anvil",
+                "lantern", "lamp", "sofa", "couch", "desk", "counter", "torch", "bed")
+                || path.equals("end_rod");
     }
 
-    private static boolean isRedstone(Item item, ItemStack stack, Block block, String path) {
+    private static boolean isRedstone(Item item, ItemStack stack, Block block, String path, Set<String> tokens) {
         if (stack.is(forgeTag("dusts/redstone"))
                 || stack.is(mcTag("rails"))
                 || stack.is(mcTag("buttons"))) {
@@ -511,20 +694,23 @@ public final class ChestFilterPresets {
                 return true;
             }
         }
-        return path.contains("redstone") || path.contains("piston") || path.contains("hopper")
-                || path.contains("observer") || path.contains("comparator") || path.contains("repeater")
-                || path.contains("dispenser") || path.contains("dropper") || path.contains("sensor")
-                || path.contains("pressure_plate") || path.contains("tripwire")
+        return hasAnyToken(tokens,
+                "redstone", "piston", "hopper", "observer", "comparator", "repeater",
+                "dispenser", "dropper", "tripwire")
+                || (block != null && tokens.contains("sensor"))
+                || path.endsWith("_pressure_plate")
                 || path.equals("lever") || path.equals("target") || path.equals("tnt")
                 || path.equals("slime_block") || path.equals("honey_block")
                 || path.equals("daylight_detector") || path.equals("lightning_rod");
     }
 
-    private static boolean isRawFood(Item item, ItemStack stack, String path, Set<Item> cookableRawItems) {
+    private static boolean isRawFood(Item item, ItemStack stack, Block block, String path, Set<String> tokens,
+                                     Set<Item> cookableRawItems) {
         if (cookableRawItems.contains(item)) {
             return true;
         }
         if (stack.is(TAG_FORGE_RAW_FISHES)
+                || stack.is(TAG_FORGE_RAW_MEATS)
                 || stack.is(forgeTag("eggs"))
                 || stack.is(TAG_FORGE_MILK)
                 || stack.is(TAG_FORGE_DOUGH)
@@ -536,13 +722,13 @@ public final class ChestFilterPresets {
         if (RAW_COOKING_INGREDIENT_PATHS.contains(path)) {
             return true;
         }
-        if (item.isEdible() && (path.startsWith("raw_") || path.contains("_raw_") || path.contains("uncooked"))) {
+        if (item.isEdible() && (tokens.contains("raw") || tokens.contains("uncooked"))) {
             return true;
         }
         return false;
     }
 
-    private static boolean isCookedFood(Item item, ItemStack stack, String path,
+    private static boolean isCookedFood(Item item, ItemStack stack, String path, Set<String> tokens,
                                         Set<Item> cookableRawItems, Set<Item> cookedOutputItems) {
         if (cookedOutputItems.contains(item)) {
             return true;
@@ -551,7 +737,7 @@ public final class ChestFilterPresets {
             return false;
         }
         // Exclude raw cookable inputs & poisonous/mob drops from ready-to-eat cooked food
-        if (cookableRawItems.contains(item) || path.startsWith("raw_") || path.contains("uncooked")
+        if (cookableRawItems.contains(item) || tokens.contains("raw") || tokens.contains("uncooked")
                 || item == Items.ROTTEN_FLESH || item == Items.SPIDER_EYE
                 || item == Items.POISONOUS_POTATO || item == Items.PUFFERFISH) {
             return false;
@@ -578,62 +764,71 @@ public final class ChestFilterPresets {
                 || path.equals("sweet_berries") || path.equals("glow_berries") || path.equals("apple")
                 || path.equals("chorus_fruit") || path.equals("honeycomb") || path.equals("bone_meal")
                 || path.equals("egg") || path.equals("kelp") || path.equals("brown_mushroom")
-                || path.equals("red_mushroom");
+                || path.equals("red_mushroom") || path.equals("pitcher_pod");
     }
 
-    private static boolean isHostileDrop(ItemStack stack, String id, String path) {
+    private static boolean isHostileDrop(ItemStack stack, Block block, String id, String path, Set<String> tokens) {
         if (HOSTILE_DROP_IDS.contains(id)) {
             return true;
+        }
+        if (block instanceof AbstractSkullBlock) {
+            return true;
+        }
+        if (block != null) {
+            return false;
         }
         if (stack.is(forgeTag("bones"))
                 || stack.is(forgeTag("string"))
                 || stack.is(forgeTag("gunpowder"))
                 || stack.is(forgeTag("ender_pearls"))
                 || stack.is(forgeTag("slimeballs"))
-                || stack.is(forgeTag("feathers"))
-                || stack.is(forgeTag("leather"))
                 || stack.is(forgeTag("rods/blaze"))) {
             return true;
         }
         return path.contains("rotten_flesh") || path.contains("slime_ball") || path.contains("slimeball")
-                || path.contains("ender_pearl") || path.contains("blaze_") || path.contains("ghast_")
-                || path.contains("phantom_") || path.contains("shulker_shell") || path.contains("spider_eye")
-                || path.endsWith("_skull") || path.endsWith("_head") || path.contains("ectoplasm")
-                || path.contains("fang") || path.contains("claw") || path.contains("chitin");
+                || path.contains("ender_pearl") || path.contains("ghast_tear")
+                || path.contains("phantom_membrane") || path.contains("shulker_shell")
+                || path.contains("spider_eye") || path.endsWith("_skull")
+                || hasAnyToken(tokens, "ectoplasm", "chitin", "fang", "claw");
     }
 
     private static boolean isFlora(ItemStack stack, Block block, String path) {
+        // Flora is strictly plant/foliage blocks — never armor, tools, or non-block items
+        if (block == null) {
+            return false;
+        }
+        if (block instanceof SaplingBlock || block instanceof CropBlock || block instanceof StemBlock) {
+            return false;
+        }
         if (stack.is(mcTag("flowers"))
                 || stack.is(mcTag("small_flowers"))
                 || stack.is(mcTag("tall_flowers"))
                 || stack.is(mcTag("leaves"))) {
             return true;
         }
-        if (block != null) {
-            if (block instanceof FlowerBlock
-                    || block instanceof TallGrassBlock
-                    || block instanceof DoublePlantBlock
-                    || block instanceof VineBlock
-                    || block instanceof LeavesBlock
-                    || block instanceof CoralBlock
-                    || block instanceof BaseCoralPlantTypeBlock
-                    || block instanceof MushroomBlock
-                    || block instanceof FungusBlock
-                    || block instanceof RootsBlock
-                    || block instanceof NetherSproutsBlock
-                    || block instanceof SeagrassBlock
-                    || block instanceof KelpBlock
-                    || block instanceof WaterlilyBlock
-                    || block instanceof AzaleaBlock
-                    || block instanceof MossBlock
-                    || block instanceof BigDripleafBlock
-                    || block instanceof SmallDripleafBlock
-                    || block instanceof SporeBlossomBlock
-                    || block instanceof GlowLichenBlock
-                    || block instanceof HangingRootsBlock
-                    || (block instanceof BushBlock && !(block instanceof SaplingBlock))) {
-                return true;
-            }
+        if (block instanceof FlowerBlock
+                || block instanceof TallGrassBlock
+                || block instanceof DoublePlantBlock
+                || block instanceof VineBlock
+                || block instanceof LeavesBlock
+                || block instanceof CoralBlock
+                || block instanceof BaseCoralPlantTypeBlock
+                || block instanceof MushroomBlock
+                || block instanceof FungusBlock
+                || block instanceof RootsBlock
+                || block instanceof NetherSproutsBlock
+                || block instanceof SeagrassBlock
+                || block instanceof KelpBlock
+                || block instanceof WaterlilyBlock
+                || block instanceof AzaleaBlock
+                || block instanceof MossBlock
+                || block instanceof BigDripleafBlock
+                || block instanceof SmallDripleafBlock
+                || block instanceof SporeBlossomBlock
+                || block instanceof GlowLichenBlock
+                || block instanceof HangingRootsBlock
+                || block instanceof BushBlock) {
+            return true;
         }
         return path.endsWith("_flower") || path.endsWith("_leaves") || path.endsWith("_vine")
                 || path.endsWith("_vines") || path.endsWith("_fern") || path.endsWith("_coral")
@@ -643,56 +838,23 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isSapling(ItemStack stack, Block block, String path) {
-        if (stack.is(mcTag("saplings")) || stack.is(TAG_FORGE_SAPLINGS)) {
+        if (block instanceof SaplingBlock) {
             return true;
         }
-        if (block instanceof SaplingBlock) {
+        if (block == null) {
+            return false;
+        }
+        if (stack.is(mcTag("saplings")) || stack.is(TAG_FORGE_SAPLINGS)) {
             return true;
         }
         return path.endsWith("_sapling") || path.endsWith("_propagule");
     }
 
-    private static boolean isSpawnEgg(Item item, String path) {
-        return item instanceof SpawnEggItem || path.endsWith("_spawn_egg");
-    }
-
-    private static boolean isGearOrTool(Item item, ItemStack stack, String path) {
-        if (stack.is(forgeTag("tools"))
-                || stack.is(forgeTag("armors"))
-                || stack.is(forgeTag("shears"))
-                || stack.is(mcTag("swords"))
-                || stack.is(mcTag("axes"))
-                || stack.is(mcTag("pickaxes"))
-                || stack.is(mcTag("shovels"))
-                || stack.is(mcTag("hoes"))) {
-            return true;
-        }
-        return item instanceof TieredItem
-                || item instanceof ArmorItem
-                || item instanceof BowItem
-                || item instanceof CrossbowItem
-                || item instanceof ShieldItem
-                || item instanceof TridentItem
-                || item instanceof ShearsItem
-                || item instanceof FishingRodItem
-                || item instanceof FlintAndSteelItem
-                || item instanceof ElytraItem
-                || item instanceof HorseArmorItem
-                || item instanceof SpyglassItem
-                || item instanceof BrushItem
-                || path.endsWith("_sword") || path.endsWith("_pickaxe") || path.endsWith("_axe")
-                || path.endsWith("_shovel") || path.endsWith("_hoe") || path.endsWith("_helmet")
-                || path.endsWith("_chestplate") || path.endsWith("_leggings") || path.endsWith("_boots");
-    }
-
-    private static boolean isPotionOrBrewing(Item item, String id, String path) {
-        if (item instanceof PotionItem || item instanceof TippedArrowItem) {
-            return true;
-        }
+    private static boolean isBrewingItem(String id, String path, Set<String> tokens) {
         if (BREWING_INGREDIENT_IDS.contains(id)) {
             return true;
         }
-        return path.contains("potion") || path.contains("elixir") || path.contains("brew");
+        return hasAnyToken(tokens, "potion", "elixir", "brew");
     }
 
     private static boolean isBookOrMagic(Item item, ItemStack stack, String id, String path) {
@@ -742,15 +904,15 @@ public final class ChestFilterPresets {
                 || path.endsWith("_terracotta");
     }
 
-    private static boolean isNetherOrEnd(String id, String path) {
-        return path.contains("nether") || path.contains("crimson") || path.contains("warped")
-                || path.contains("soul_") || path.contains("basalt") || path.contains("blackstone")
-                || path.contains("glowstone") || path.contains("shroomlight") || path.contains("quartz")
-                || path.contains("blaze") || path.contains("ghast") || path.contains("magma")
-                || path.contains("wither") || path.contains("ancient_debris")
-                || path.contains("end_stone") || path.contains("purpur") || path.contains("chorus")
-                || path.contains("shulker") || path.contains("ender_") || path.contains("dragon_")
-                || path.equals("end_rod") || path.equals("end_crystal") || path.equals("crying_obsidian")
+    private static boolean isNetherOrEnd(String id, String path, Set<String> tokens) {
+        return hasAnyToken(tokens,
+                "nether", "netherrack", "netherite", "crimson", "warped", "soul",
+                "basalt", "blackstone", "glowstone", "shroomlight", "quartz",
+                "blaze", "ghast", "magma", "wither", "purpur", "chorus",
+                "shulker", "ender", "dragon")
+                || path.equals("ancient_debris") || path.equals("end_stone")
+                || path.startsWith("end_stone_") || path.equals("end_rod")
+                || path.equals("end_crystal") || path.equals("crying_obsidian")
                 || path.equals("respawn_anchor") || path.equals("lodestone");
     }
 
