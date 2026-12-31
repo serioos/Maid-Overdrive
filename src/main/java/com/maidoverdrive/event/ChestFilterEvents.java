@@ -7,17 +7,25 @@ import com.maidoverdrive.network.OpenChestFilterPacket;
 import com.maidoverdrive.network.OverdriveNetwork;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.registries.ForgeRegistries;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * Handles Left-Clicking a storage container with the Maid Binding Wand to open the visual
@@ -49,10 +57,38 @@ public final class ChestFilterEvents {
             }
             BlockPos canonical = ChestFilterSavedData.canonicalPos(serverLevel, pos);
             List<String> currentFilter = ChestFilterSavedData.get(serverLevel).getFilter(serverLevel, canonical);
+            List<String> chestContents = collectChestContents(serverLevel, canonical);
             OverdriveNetwork.CHANNEL.send(
                     PacketDistributor.PLAYER.with(() -> serverPlayer),
-                    new OpenChestFilterPacket(canonical, currentFilter)
+                    new OpenChestFilterPacket(canonical, currentFilter, chestContents)
             );
+        }
+    }
+
+    private static List<String> collectChestContents(ServerLevel level, BlockPos pos) {
+        Set<String> ids = new LinkedHashSet<>();
+        Optional<IItemHandler> handlerOpt = MaidChestHelper.getItemHandler(level, pos);
+        handlerOpt.ifPresent(handler -> collectFromHandler(handler, ids));
+
+        // Also check double chest partner in case a modded container exposes separate handlers per half
+        Optional<BlockPos> partnerOpt = MaidChestHelper.getDoubleChestPartner(level, pos);
+        if (partnerOpt.isPresent()) {
+            MaidChestHelper.getItemHandler(level, partnerOpt.get())
+                    .ifPresent(handler -> collectFromHandler(handler, ids));
+        }
+        return new ArrayList<>(ids);
+    }
+
+    private static void collectFromHandler(IItemHandler handler, Set<String> out) {
+        for (int i = 0; i < handler.getSlots(); i++) {
+            ItemStack stack = handler.getStackInSlot(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
+            if (key != null) {
+                out.add(key.toString());
+            }
         }
     }
 

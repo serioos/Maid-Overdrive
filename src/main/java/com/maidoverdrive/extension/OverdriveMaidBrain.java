@@ -2,6 +2,7 @@ package com.maidoverdrive.extension;
 
 import com.github.tartaricacid.touhoulittlemaid.api.entity.ai.IExtraMaidBrain;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.ai.core.MaidAutoAttackBehavior;
 import com.maidoverdrive.ai.core.MaidSmartDepositBehavior;
 import com.maidoverdrive.ai.core.MaidSmartToolSwapBehavior;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
@@ -22,6 +23,7 @@ public class OverdriveMaidBrain implements IExtraMaidBrain {
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> getCoreBehaviors() {
         return Lists.newArrayList(
+                Pair.of(1, new MaidAutoAttackBehavior()),
                 Pair.of(2, new MaidStuckRecoveryBehavior())
         );
     }

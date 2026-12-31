@@ -19,6 +19,7 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.BooleanValue ENABLE_LUMBERJACK_SAPLING_RESTOCK;
     public static final ForgeConfigSpec.BooleanValue ENABLE_DIRECT_DROP_CAPTURE;
     public static final ForgeConfigSpec.BooleanValue ENABLE_STUCK_RECOVERY;
+    public static final ForgeConfigSpec.DoubleValue AUTO_ATTACK_RANGE;
 
     // Task Limits
     public static final ForgeConfigSpec.IntValue MAX_TREE_LOGS;
@@ -111,6 +112,9 @@ public final class MaidOverdriveConfig {
         ENABLE_STUCK_RECOVERY = b
                 .comment("Automatically detect and recover maids stuck on ledges or unreachable targets.")
                 .define("enableStuckRecovery", true);
+        AUTO_ATTACK_RANGE = b
+                .comment("Detection radius (blocks) for maids with the Auto-Attack config toggle enabled to engage approaching hostiles.")
+                .defineInRange("autoAttackRange", 10.0D, 4.0D, 24.0D);
         b.pop();
 
         b.push("task_limits");

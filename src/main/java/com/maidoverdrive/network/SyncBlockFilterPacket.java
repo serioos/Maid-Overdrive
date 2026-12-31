@@ -104,6 +104,7 @@ public class SyncBlockFilterPacket {
         // Crafter recipes & Trader targets
         writeStringList(buf, d.getCrafterRecipes(), BlockFilterData.MAX_CRAFTER_RECIPES);
         writeStringList(buf, d.getTraderTargets(), BlockFilterData.MAX_TRADER_TARGETS);
+        buf.writeBoolean(d.isAutoAttack());
     }
 
     private static int writeStringList(FriendlyByteBuf buf, List<String> list, int limit) {
@@ -186,11 +187,12 @@ public class SyncBlockFilterPacket {
 
         List<String> crafterRecipes = readStringList(buf, BlockFilterData.MAX_CRAFTER_RECIPES, null);
         List<String> traderTargets = readStringList(buf, BlockFilterData.MAX_TRADER_TARGETS, null);
+        boolean autoAttack = buf.readBoolean();
 
         BlockFilterData data = new BlockFilterData(
                 profiles, chest, autoDeposit, workRadius,
                 overflowChest, useAdjacentOverflow,
-                sm, rc, outputs, crafterRecipes, traderTargets
+                sm, rc, outputs, crafterRecipes, traderTargets, autoAttack
         );
         return new SyncBlockFilterPacket(id, data);
     }
@@ -285,7 +287,8 @@ public class SyncBlockFilterPacket {
                 raw.getRancherConfig(),
                 validOutputs,
                 validRecipes,
-                validTraderTargets
+                validTraderTargets,
+                raw.isAutoAttack()
         );
     }
 

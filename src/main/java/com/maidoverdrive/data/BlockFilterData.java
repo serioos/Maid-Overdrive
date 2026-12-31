@@ -19,7 +19,7 @@ import java.util.*;
  * Per-maid persistent & synced configuration for all Maid Overdrive tasks.
  * Stores per-task block filter profiles, primary & overflow chest links, Home Mode work radius,
  * Strip-Miner quarry corners & tunnel settings, Rancher caps & butcher toggle, Sorter output
- * chests & rules, Crafter recipes (up to 3), and Trader desired trade items.
+ * chests & rules, Crafter recipes (up to 3), Trader desired trade items, and Auto-Attack toggle.
  */
 public class BlockFilterData {
     public static final int MAX_WORK_RADIUS = 48;
@@ -328,13 +328,14 @@ public class BlockFilterData {
             Codec.STRING.listOf().optionalFieldOf("crafter_recipes", List.of())
                     .forGetter(BlockFilterData::getCrafterRecipes),
             Codec.STRING.listOf().optionalFieldOf("trader_targets", List.of())
-                    .forGetter(BlockFilterData::getTraderTargets)
+                    .forGetter(BlockFilterData::getTraderTargets),
+            Codec.BOOL.optionalFieldOf("auto_attack", false).forGetter(BlockFilterData::isAutoAttack)
     ).apply(instance, (profiles, linkedChest, autoDeposit, workRadius, overflowChest, useAdjacentOverflow,
-                       stripMinerOpt, rancherOpt, sorterOutputs, crafterRecipes, traderTargets) ->
+                       stripMinerOpt, rancherOpt, sorterOutputs, crafterRecipes, traderTargets, autoAttack) ->
             new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest, useAdjacentOverflow,
                     stripMinerOpt.orElseGet(StripMinerConfig::createDefault),
                     rancherOpt.orElseGet(RancherConfig::createDefault),
-                    sorterOutputs, crafterRecipes, traderTargets)));
+                    sorterOutputs, crafterRecipes, traderTargets, autoAttack)));
 
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
@@ -347,6 +348,7 @@ public class BlockFilterData {
     private final List<SorterOutputEntry> sorterOutputs;
     private final List<String> crafterRecipes;
     private final List<String> traderTargets;
+    private final boolean autoAttack;
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest) {
         this(profiles, linkedChest, true, 0);
@@ -360,7 +362,7 @@ public class BlockFilterData {
                            boolean autoDeposit, int workRadius) {
         this(profiles, linkedChest, autoDeposit, workRadius, Optional.empty(), true,
                 StripMinerConfig.createDefault(), RancherConfig.createDefault(),
-                List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), false);
     }
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles,
@@ -374,6 +376,22 @@ public class BlockFilterData {
                            List<SorterOutputEntry> sorterOutputs,
                            List<String> crafterRecipes,
                            List<String> traderTargets) {
+        this(profiles, linkedChest, autoDeposit, workRadius, overflowChest, useAdjacentOverflow,
+                stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, false);
+    }
+
+    public BlockFilterData(Map<String, TaskFilterProfile> profiles,
+                           Optional<BlockPos> linkedChest,
+                           boolean autoDeposit,
+                           int workRadius,
+                           Optional<BlockPos> overflowChest,
+                           boolean useAdjacentOverflow,
+                           StripMinerConfig stripMinerConfig,
+                           RancherConfig rancherConfig,
+                           List<SorterOutputEntry> sorterOutputs,
+                           List<String> crafterRecipes,
+                           List<String> traderTargets,
+                           boolean autoAttack) {
         this.profiles = new LinkedHashMap<>(profiles);
         this.linkedChest = linkedChest != null ? linkedChest : Optional.empty();
         this.autoDeposit = autoDeposit;
@@ -385,6 +403,7 @@ public class BlockFilterData {
         this.sorterOutputs = Collections.unmodifiableList(new ArrayList<>(sorterOutputs != null ? sorterOutputs : List.of()));
         this.crafterRecipes = Collections.unmodifiableList(new ArrayList<>(crafterRecipes != null ? crafterRecipes : List.of()));
         this.traderTargets = Collections.unmodifiableList(new ArrayList<>(traderTargets != null ? traderTargets : List.of()));
+        this.autoAttack = autoAttack;
     }
 
     public static BlockFilterData createDefault() {
@@ -405,62 +424,68 @@ public class BlockFilterData {
     public List<SorterOutputEntry> getSorterOutputs() { return sorterOutputs; }
     public List<String> getCrafterRecipes() { return crafterRecipes; }
     public List<String> getTraderTargets() { return traderTargets; }
+    public boolean isAutoAttack() { return autoAttack; }
 
     public BlockFilterData withProfile(String taskId, TaskFilterProfile profile) {
         Map<String, TaskFilterProfile> next = new LinkedHashMap<>(this.profiles);
         next.put(taskId, profile);
         return new BlockFilterData(next, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withLinkedChest(Optional<BlockPos> newChest) {
         return new BlockFilterData(profiles, newChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withAutoDeposit(boolean newAutoDeposit) {
         return new BlockFilterData(profiles, linkedChest, newAutoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withWorkRadius(int newWorkRadius) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, newWorkRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withOverflowChest(Optional<BlockPos> newOverflow) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, newOverflow,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withUseAdjacentOverflow(boolean adjacent) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                adjacent, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                adjacent, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withStripMinerConfig(StripMinerConfig cfg) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, cfg, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, cfg, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withRancherConfig(RancherConfig cfg) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, cfg, sorterOutputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, cfg, sorterOutputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withSorterOutputs(List<SorterOutputEntry> outputs) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, outputs, crafterRecipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, outputs, crafterRecipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withCrafterRecipes(List<String> recipes) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, recipes, traderTargets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, recipes, traderTargets, autoAttack);
     }
 
     public BlockFilterData withTraderTargets(List<String> targets) {
         return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
-                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, targets);
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, targets, autoAttack);
+    }
+
+    public BlockFilterData withAutoAttack(boolean newAutoAttack) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets, newAutoAttack);
     }
 
     /**
@@ -482,7 +507,8 @@ public class BlockFilterData {
                 source.getRancherConfig(),
                 includeChests ? source.getSorterOutputs() : this.sorterOutputs,
                 source.getCrafterRecipes(),
-                source.getTraderTargets()
+                source.getTraderTargets(),
+                source.isAutoAttack()
         );
     }
 }

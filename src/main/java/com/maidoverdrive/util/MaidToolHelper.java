@@ -9,7 +9,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MobType;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -372,6 +376,178 @@ public final class MaidToolHelper {
             return ownerPlayer;
         }
         return FakePlayerFactory.getMinecraft(level);
+    }
+
+
+    /**
+     * Returns true if stack is a melee combat weapon (vanilla or modded sword, axe, trident,
+     * or any item providing positive mainhand attack damage).
+     */
+    public static boolean isCombatWeapon(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return false;
+        }
+        Item item = stack.getItem();
+        if (item instanceof SwordItem || item instanceof AxeItem || item instanceof TridentItem) {
+            return true;
+        }
+        return getItemAttackDamageBonus(stack) > 0.0f;
+    }
+
+    private static float getItemAttackDamageBonus(ItemStack stack) {
+        float bonus = 0.0f;
+        for (AttributeModifier mod : stack.getAttributeModifiers(EquipmentSlot.MAINHAND).get(Attributes.ATTACK_DAMAGE)) {
+            if (mod.getOperation() == AttributeModifier.Operation.ADDITION) {
+                bonus += (float) mod.getAmount();
+            }
+        }
+        return bonus;
+    }
+
+    /**
+     * Scores a melee weapon for Auto-Attack combat, factoring in base attack damage (vanilla & modded),
+     * weapon class preference (dedicated weapons over digging tools), and combat enchantments.
+     */
+    public static float scoreCombatWeapon(ItemStack stack, @Nullable LivingEntity target) {
+        if (stack.isEmpty()) {
+            return 0.0f;
+        }
+        Item item = stack.getItem();
+        float dmg = getItemAttackDamageBonus(stack);
+        if (dmg <= 0.0f) {
+            if (item instanceof SwordItem sword) {
+                dmg = sword.getDamage() + 3.0f;
+            } else if (item instanceof AxeItem axe) {
+                dmg = axe.getAttackDamage();
+            } else if (item instanceof TridentItem) {
+                dmg = 8.0f;
+            }
+        }
+        float score = dmg * 2.0f;
+        MobType mobType = target != null ? target.getMobType() : MobType.UNDEFINED;
+        score += EnchantmentHelper.getDamageBonus(stack, mobType) * 2.0f;
+        score += stack.getEnchantmentLevel(Enchantments.FIRE_ASPECT) * 1.5f;
+        score += stack.getEnchantmentLevel(Enchantments.SWEEPING_EDGE) * 1.0f;
+        score += stack.getEnchantmentLevel(Enchantments.KNOCKBACK) * 0.5f;
+        score += stack.getEnchantmentLevel(Enchantments.MOB_LOOTING) * 0.5f;
+
+        // Prefer dedicated combat weapons over pickaxes/shovels/hoes
+        if (item instanceof SwordItem) {
+            score += 4.0f;
+        } else if (item instanceof TridentItem) {
+            score += 3.0f;
+        } else if (item instanceof AxeItem) {
+            score += 2.0f;
+        } else if (!(item instanceof DiggerItem) && dmg > 0.0f) {
+            // Modded melee weapons (spears, katanas, halberds, hammers, etc.)
+            score += 3.5f;
+        } else if (item instanceof DiggerItem) {
+            score -= 3.0f;
+        }
+
+        // Strongly penalize low-durability weapons if undamaged ones are available
+        if (isLowDurability(stack)) {
+            score -= 50.0f;
+        }
+        return score;
+    }
+
+    /**
+     * Equips the highest-scoring melee weapon from the maid's mainhand or accessible inventory.
+     * Returns true if a swap was performed or the maid already holds her best weapon.
+     */
+    public static boolean equipBestCombatWeapon(EntityMaid maid, @Nullable LivingEntity target) {
+        ItemStack current = maid.getMainHandItem();
+        boolean currentIsWeapon = isCombatWeapon(current);
+        float currentScore = currentIsWeapon ? scoreCombatWeapon(current, target) : -100.0f;
+
+        IItemHandler inv = maid.getAvailableInv(false);
+        int bestSlot = -1;
+        float bestScore = currentScore;
+
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack candidate = inv.getStackInSlot(i);
+            if (!isCombatWeapon(candidate)) {
+                continue;
+            }
+            float score = scoreCombatWeapon(candidate, target);
+            if (score > bestScore) {
+                bestScore = score;
+                bestSlot = i;
+            }
+        }
+
+        if (bestSlot < 0) {
+            return currentIsWeapon;
+        }
+
+        ItemStack extracted = inv.extractItem(bestSlot, 1, false);
+        if (extracted.isEmpty()) {
+            return currentIsWeapon;
+        }
+        ItemStack oldMain = maid.getMainHandItem().copy();
+        maid.setItemInHand(InteractionHand.MAIN_HAND, extracted);
+        if (!oldMain.isEmpty()) {
+            ItemStack leftover = inv.insertItem(bestSlot, oldMain, false);
+            if (!leftover.isEmpty()) {
+                leftover = ItemHandlerHelper.insertItemStacked(inv, leftover, false);
+            }
+            if (!leftover.isEmpty()) {
+                maid.spawnAtLocation(leftover);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Restores a previously held item (e.g. a maid's work tool) from her inventory back into
+     * her mainhand after Auto-Attack combat finishes, safely stowing the combat weapon back into inventory.
+     */
+    public static boolean restoreHeldItem(EntityMaid maid, ItemStack previousItem) {
+        if (previousItem == null || previousItem.isEmpty()) {
+            return false;
+        }
+        ItemStack currentMain = maid.getMainHandItem();
+        if (ItemStack.isSameItemSameTags(currentMain, previousItem)) {
+            return true;
+        }
+
+        IItemHandler inv = maid.getAvailableInv(false);
+        int exactSlot = -1;
+        int sameItemSlot = -1;
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack stack = inv.getStackInSlot(i);
+            if (stack.isEmpty()) continue;
+            if (ItemStack.isSameItemSameTags(stack, previousItem)) {
+                exactSlot = i;
+                break;
+            }
+            if (sameItemSlot < 0 && stack.is(previousItem.getItem())) {
+                sameItemSlot = i;
+            }
+        }
+
+        int slot = exactSlot >= 0 ? exactSlot : sameItemSlot;
+        if (slot < 0) {
+            return false;
+        }
+
+        ItemStack extracted = inv.extractItem(slot, inv.getStackInSlot(slot).getCount(), false);
+        if (extracted.isEmpty()) {
+            return false;
+        }
+        ItemStack oldMain = currentMain.copy();
+        maid.setItemInHand(InteractionHand.MAIN_HAND, extracted);
+        if (!oldMain.isEmpty()) {
+            ItemStack leftover = inv.insertItem(slot, oldMain, false);
+            if (!leftover.isEmpty()) {
+                leftover = ItemHandlerHelper.insertItemStacked(inv, leftover, false);
+            }
+            if (!leftover.isEmpty()) {
+                maid.spawnAtLocation(leftover);
+            }
+        }
+        return true;
     }
 
     private MaidToolHelper() {}

@@ -61,7 +61,8 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
-        if (!MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get()) {
+        if (!MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get()
+                || MaidAutoAttackBehavior.isEngagedInCombat(maid)) {
             return false;
         }
         if (!BlockFilterHelper.getFilterData(maid).isAutoDeposit()) {
@@ -128,6 +129,9 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
+        if (MaidAutoAttackBehavior.isEngagedInCombat(maid)) {
+            return false;
+        }
         return targetChest != null
                 && BlockFilterHelper.getFilterData(maid).isAutoDeposit()
                 && MaidChestHelper.hasDepositableItems(maid)

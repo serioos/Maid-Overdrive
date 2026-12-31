@@ -15,6 +15,10 @@ public final class ClientChestFilterHelper {
     public static final int MAX_CHEST_FILTER_ITEMS = 2048;
 
     public static void openChestFilterScreen(BlockPos chestPos, List<String> currentItems) {
+        openChestFilterScreen(chestPos, currentItems, List.of());
+    }
+
+    public static void openChestFilterScreen(BlockPos chestPos, List<String> currentItems, List<String> chestContents) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen != null) {
             return;
@@ -23,6 +27,7 @@ public final class ClientChestFilterHelper {
                 null,
                 ItemPickerScreen.PickerMode.CHEST_FILTER,
                 currentItems,
+                chestContents,
                 MAX_CHEST_FILTER_ITEMS,
                 selected -> OverdriveNetwork.CHANNEL.sendToServer(new SyncChestFilterPacket(chestPos, selected))
         ));

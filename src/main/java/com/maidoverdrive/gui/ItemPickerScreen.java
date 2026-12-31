@@ -5,9 +5,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
@@ -26,7 +28,8 @@ import java.util.function.Consumer;
  * - Crafter: pick up to N (default 3) craftable recipe outputs.
  * - Trader: pick desired items to buy from villagers.
  * - Sorter: pick item filter(s) for a manually linked output chest.
- * - Chest Filter: pick blocks & items for a world chest via Binding Wand left-click.
+ * - Chest Filter: pick blocks & items for a world chest via Binding Wand left-click,
+ *   including a "From Chest" button and colorful vertical preset index tabs on the left.
  * Caches option lists client-side and batch-syncs once on close.
  */
 public class ItemPickerScreen extends Screen {
@@ -36,6 +39,11 @@ public class ItemPickerScreen extends Screen {
     private static final int ROWS = 6;
     private static final int PER_PAGE = COLS * ROWS;
     private static final int CELL_SIZE = 22;
+
+    // Vertical index tab geometry (2 columns x 11 rows along the left edge of the Chest Filter panel)
+    private static final int TAB_SIZE = 18;
+    private static final int TAB_STEP = 19;
+    private static final int TABS_PER_COL = 11;
 
     public enum PickerMode {
         CRAFTER_RECIPES,
@@ -63,9 +71,11 @@ public class ItemPickerScreen extends Screen {
     private final PickerMode mode;
     private final int maxSelections;
     private final Consumer<List<String>> onUpdate;
+    private final List<String> chestContents;
 
     private final Set<String> selectedIds;
     private final List<ItemOption> allOptions;
+    private final List<ChestFilterPresets.PresetTab> presetTabs;
     private List<ItemOption> filtered = new ArrayList<>();
 
     private EditBox searchBox;
@@ -73,7 +83,10 @@ public class ItemPickerScreen extends Screen {
     private Button nextBtn;
     private Button selectedOnlyBtn;
     private Button selectAllBtn;
+    private Button fromChestBtn;
 
+    private ChestFilterPresets.PresetTab previewPreset = null;
+    private Set<String> previewPresetSet = null;
     private boolean selectedOnly = false;
     private boolean dirty = false;
     private int page = 0;
@@ -84,17 +97,25 @@ public class ItemPickerScreen extends Screen {
 
     public ItemPickerScreen(Screen parent, PickerMode mode, List<String> initialSelected,
                             int maxSelections, Consumer<List<String>> onUpdate) {
+        this(parent, mode, initialSelected, List.of(), maxSelections, onUpdate);
+    }
+
+    public ItemPickerScreen(Screen parent, PickerMode mode, List<String> initialSelected,
+                            List<String> chestContents, int maxSelections, Consumer<List<String>> onUpdate) {
         super(Component.translatable("gui.maidoverdrive.item_picker.title"));
         this.parent = parent;
         this.mode = mode;
         this.maxSelections = Math.max(1, maxSelections);
         this.onUpdate = onUpdate;
+        this.chestContents = chestContents != null ? List.copyOf(chestContents) : List.of();
         this.selectedIds = new LinkedHashSet<>(initialSelected);
         this.allOptions = getOrBuildEligibleItems(mode);
+        this.presetTabs = (mode == PickerMode.CHEST_FILTER) ? ChestFilterPresets.getPresets() : List.of();
     }
 
     public static void clearCache() {
         OPTION_CACHE.clear();
+        ChestFilterPresets.clearCache();
     }
 
     private static List<ItemOption> getOrBuildEligibleItems(PickerMode mode) {
@@ -161,14 +182,25 @@ public class ItemPickerScreen extends Screen {
 
     @Override
     protected void init() {
-        this.panelX = (this.width - PANEL_W) / 2;
+        // Shift slightly right in CHEST_FILTER mode if the screen is narrow so the left index tabs always fit cleanly
+        int centeredX = (this.width - PANEL_W) / 2;
+        if (mode == PickerMode.CHEST_FILTER && centeredX < 44) {
+            this.panelX = Math.min(this.width - PANEL_W - 4, 44);
+        } else {
+            this.panelX = centeredX;
+        }
         this.panelY = (this.height - PANEL_H) / 2;
         this.gridX = this.panelX + (PANEL_W - COLS * CELL_SIZE) / 2;
         this.gridY = this.panelY + 46;
 
         String prevQuery = this.searchBox != null ? this.searchBox.getValue() : "";
-        this.searchBox = new EditBox(this.font, this.panelX + 12, this.panelY + 22, 152, 18,
-                Component.translatable("gui.maidoverdrive.item_picker.search_hint"));
+        if (mode == PickerMode.CHEST_FILTER) {
+            this.searchBox = new EditBox(this.font, this.panelX + 10, this.panelY + 22, 102, 18,
+                    Component.translatable("gui.maidoverdrive.item_picker.search_hint"));
+        } else {
+            this.searchBox = new EditBox(this.font, this.panelX + 12, this.panelY + 22, 152, 18,
+                    Component.translatable("gui.maidoverdrive.item_picker.search_hint"));
+        }
         this.searchBox.setMaxLength(64);
         this.searchBox.setHint(Component.translatable("gui.maidoverdrive.item_picker.search_hint"));
         this.searchBox.setValue(prevQuery);
@@ -179,18 +211,44 @@ public class ItemPickerScreen extends Screen {
         this.addRenderableWidget(this.searchBox);
         this.setInitialFocus(this.searchBox);
 
-        this.selectedOnlyBtn = this.addRenderableWidget(Button.builder(
-                Component.translatable(selectedOnly
-                        ? "gui.maidoverdrive.picker.selected_only.on"
-                        : "gui.maidoverdrive.picker.selected_only.off"),
-                btn -> {
-                    selectedOnly = !selectedOnly;
-                    page = 0;
-                    btn.setMessage(Component.translatable(selectedOnly
+        if (mode == PickerMode.CHEST_FILTER) {
+            Component fromChestTip = chestContents.isEmpty()
+                    ? Component.translatable("gui.maidoverdrive.picker.from_chest.empty")
+                    : Component.translatable("gui.maidoverdrive.picker.from_chest.tooltip", chestContents.size());
+            this.fromChestBtn = this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.picker.from_chest"),
+                    btn -> applyChestContents())
+                    .tooltip(Tooltip.create(fromChestTip))
+                    .bounds(this.panelX + 114, this.panelY + 22, 64, 18).build());
+            this.fromChestBtn.active = !chestContents.isEmpty();
+
+            this.selectedOnlyBtn = this.addRenderableWidget(Button.builder(
+                    Component.translatable(selectedOnly
                             ? "gui.maidoverdrive.picker.selected_only.on"
-                            : "gui.maidoverdrive.picker.selected_only.off"));
-                    refreshFiltered();
-                }).bounds(this.panelX + 168, this.panelY + 22, 76, 18).build());
+                            : "gui.maidoverdrive.picker.selected_only.off"),
+                    btn -> {
+                        selectedOnly = !selectedOnly;
+                        page = 0;
+                        btn.setMessage(Component.translatable(selectedOnly
+                                ? "gui.maidoverdrive.picker.selected_only.on"
+                                : "gui.maidoverdrive.picker.selected_only.off"));
+                        refreshFiltered();
+                    }).bounds(this.panelX + 180, this.panelY + 22, 66, 18).build());
+        } else {
+            this.fromChestBtn = null;
+            this.selectedOnlyBtn = this.addRenderableWidget(Button.builder(
+                    Component.translatable(selectedOnly
+                            ? "gui.maidoverdrive.picker.selected_only.on"
+                            : "gui.maidoverdrive.picker.selected_only.off"),
+                    btn -> {
+                        selectedOnly = !selectedOnly;
+                        page = 0;
+                        btn.setMessage(Component.translatable(selectedOnly
+                                ? "gui.maidoverdrive.picker.selected_only.on"
+                                : "gui.maidoverdrive.picker.selected_only.off"));
+                        refreshFiltered();
+                    }).bounds(this.panelX + 168, this.panelY + 22, 76, 18).build());
+        }
 
         int footerY = this.panelY + PANEL_H - 26;
         if (mode == PickerMode.CHEST_FILTER) {
@@ -262,6 +320,93 @@ public class ItemPickerScreen extends Screen {
         refreshFiltered();
     }
 
+    private void applyChestContents() {
+        if (chestContents.isEmpty()) {
+            return;
+        }
+        selectedIds.clear();
+        for (String id : chestContents) {
+            if (selectedIds.size() >= maxSelections) break;
+            selectedIds.add(id);
+        }
+        dirty = true;
+        Minecraft.getInstance().getSoundManager().play(
+                SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        refreshFiltered();
+    }
+
+    private int countSelectedInPreset(ChestFilterPresets.PresetTab tab) {
+        int count = 0;
+        for (String id : tab.itemIds()) {
+            if (selectedIds.contains(id)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void handlePresetTabClick(ChestFilterPresets.PresetTab tab, int mouseButton) {
+        if (tab.itemIds().isEmpty()) {
+            return;
+        }
+        if (Screen.hasShiftDown() && mouseButton == 0) {
+            // Shift+Left-Click toggles previewing this category inside the item grid
+            if (previewPreset == tab) {
+                previewPreset = null;
+                previewPresetSet = null;
+            } else {
+                previewPreset = tab;
+                previewPresetSet = new HashSet<>(tab.itemIds());
+            }
+            page = 0;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.15F));
+            refreshFiltered();
+            return;
+        }
+
+        if (mouseButton == 1) {
+            // Right-Click: replace filter with ONLY this preset
+            selectedIds.clear();
+            for (String id : tab.itemIds()) {
+                if (selectedIds.size() >= maxSelections) break;
+                selectedIds.add(id);
+            }
+            dirty = true;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 0.9F));
+            refreshFiltered();
+            return;
+        }
+
+        if (mouseButton == 0) {
+            // Left-Click: toggle all items of this preset in the filter
+            int selectedCount = countSelectedInPreset(tab);
+            if (selectedCount >= tab.itemIds().size()) {
+                selectedIds.removeAll(tab.itemIds());
+            } else {
+                for (String id : tab.itemIds()) {
+                    if (selectedIds.size() >= maxSelections) break;
+                    selectedIds.add(id);
+                }
+            }
+            dirty = true;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            refreshFiltered();
+        }
+    }
+
+    private int getTabX(int index) {
+        int col = index / TABS_PER_COL; // 0 = inner column next to panel, 1 = outer column
+        return this.panelX - (col + 1) * (TAB_SIZE + 2);
+    }
+
+    private int getTabY(int index) {
+        int row = index % TABS_PER_COL;
+        return this.panelY + 4 + row * TAB_STEP;
+    }
+
     private boolean areAllFilteredSelected() {
         if (filtered.isEmpty()) return false;
         for (ItemOption opt : filtered) {
@@ -297,6 +442,7 @@ public class ItemPickerScreen extends Screen {
         List<ItemOption> next = new ArrayList<>();
         for (ItemOption opt : allOptions) {
             if (selectedOnly && !selectedIds.contains(opt.id())) continue;
+            if (previewPresetSet != null && !previewPresetSet.contains(opt.id())) continue;
             if (query.isEmpty() || opt.searchText().contains(query)) {
                 next.add(opt);
             }
@@ -318,9 +464,71 @@ public class ItemPickerScreen extends Screen {
         }
     }
 
+    private static int darkenColor(int argb, float factor) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = Math.max(0, Math.min(255, Math.round(((argb >>> 16) & 0xFF) * factor)));
+        int g = Math.max(0, Math.min(255, Math.round(((argb >>> 8) & 0xFF) * factor)));
+        int b = Math.max(0, Math.min(255, Math.round((argb & 0xFF) * factor)));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int lightenColor(int argb, float amount) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = Math.min(255, Math.round(((argb >>> 16) & 0xFF) + (255 - ((argb >>> 16) & 0xFF)) * amount));
+        int g = Math.min(255, Math.round(((argb >>> 8) & 0xFF) + (255 - ((argb >>> 8) & 0xFF)) * amount));
+        int b = Math.min(255, Math.round((argb & 0xFF) + (255 - (argb & 0xFF)) * amount));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(graphics);
+
+        // Render colorful vertical preset index tabs on the left edge of the Chest Filter panel
+        ChestFilterPresets.PresetTab hoveredTab = null;
+        if (mode == PickerMode.CHEST_FILTER && !presetTabs.isEmpty()) {
+            for (int i = 0; i < presetTabs.size(); i++) {
+                ChestFilterPresets.PresetTab tab = presetTabs.get(i);
+                int tx = getTabX(i);
+                int ty = getTabY(i);
+                boolean isHovered = mouseX >= tx - 2 && mouseX < tx + TAB_SIZE + 2
+                        && mouseY >= ty && mouseY < ty + TAB_SIZE;
+                boolean isPreviewing = (previewPreset == tab);
+                int selCount = countSelectedInPreset(tab);
+                boolean allSelected = !tab.itemIds().isEmpty() && selCount >= tab.itemIds().size();
+                boolean partialSelected = selCount > 0 && !allSelected;
+
+                int drawX = (isHovered || isPreviewing) ? (tx - 2) : tx;
+                int drawW = (isHovered || isPreviewing) ? (TAB_SIZE + 2) : TAB_SIZE;
+
+                int baseColor = tab.color();
+                int fillColor = isHovered ? lightenColor(baseColor, 0.22f) : darkenColor(baseColor, 0.78f);
+                int topHighlight = lightenColor(baseColor, 0.35f);
+                int borderColor = isPreviewing
+                        ? 0xFF38BDF8
+                        : (allSelected ? 0xFF4ADE80 : (isHovered ? 0xFFFFFFFF : darkenColor(baseColor, 0.45f)));
+
+                // Bookmark tab body + top accent stripe + outline
+                graphics.fill(drawX, ty, drawX + drawW, ty + TAB_SIZE, fillColor);
+                graphics.fill(drawX, ty, drawX + 3, ty + TAB_SIZE, baseColor);
+                graphics.fill(drawX + 1, ty + 1, drawX + drawW, ty + 2, topHighlight);
+                graphics.renderOutline(drawX, ty, drawW, TAB_SIZE, borderColor);
+
+                // Item icon centered on tab
+                graphics.renderItem(tab.icon(), drawX + 1, ty + 1);
+
+                // Active/partial indicator dot in top-right corner of tab
+                if (allSelected) {
+                    graphics.fill(drawX + drawW - 4, ty + 2, drawX + drawW - 1, ty + 5, 0xFF4ADE80);
+                } else if (partialSelected) {
+                    graphics.fill(drawX + drawW - 4, ty + 2, drawX + drawW - 1, ty + 5, 0xFFFACC15);
+                }
+
+                if (isHovered) {
+                    hoveredTab = tab;
+                }
+            }
+        }
 
         graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, 0xEE1E2028);
         graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, 0xFF5A6275);
@@ -329,8 +537,14 @@ public class ItemPickerScreen extends Screen {
         Component titleText;
         int titleColor;
         if (mode == PickerMode.CHEST_FILTER) {
-            titleText = Component.translatable("gui.maidoverdrive.item_picker.title.chest_filter", selectedIds.size());
-            titleColor = 0xFFFFFFFF;
+            if (previewPreset != null) {
+                titleText = Component.translatable("gui.maidoverdrive.item_picker.title.chest_filter_preview",
+                        Component.translatable(previewPreset.nameKey()), selectedIds.size());
+                titleColor = 0xFF7DD3FC;
+            } else {
+                titleText = Component.translatable("gui.maidoverdrive.item_picker.title.chest_filter", selectedIds.size());
+                titleColor = 0xFFFFFFFF;
+            }
         } else {
             String titleKey = switch (mode) {
                 case CRAFTER_RECIPES -> "gui.maidoverdrive.item_picker.title.crafter";
@@ -375,7 +589,26 @@ public class ItemPickerScreen extends Screen {
             if (isHovered) hovered = opt;
         }
 
-        if (hovered != null) {
+        if (hoveredTab != null) {
+            int total = hoveredTab.itemIds().size();
+            int sel = countSelectedInPreset(hoveredTab);
+            ChatFormatting countColor = (total > 0 && sel >= total)
+                    ? ChatFormatting.GREEN
+                    : (sel > 0 ? ChatFormatting.YELLOW : ChatFormatting.GRAY);
+            List<Component> tip = List.of(
+                    Component.translatable(hoveredTab.nameKey())
+                            .withStyle(Style.EMPTY.withColor(hoveredTab.color() & 0xFFFFFF).withBold(true)),
+                    Component.translatable("gui.maidoverdrive.preset.tooltip.count", sel, total)
+                            .withStyle(countColor),
+                    Component.translatable("gui.maidoverdrive.preset.tooltip.left")
+                            .withStyle(ChatFormatting.GRAY),
+                    Component.translatable("gui.maidoverdrive.preset.tooltip.right")
+                            .withStyle(ChatFormatting.GRAY),
+                    Component.translatable("gui.maidoverdrive.preset.tooltip.shift")
+                            .withStyle(ChatFormatting.AQUA)
+            );
+            graphics.renderComponentTooltip(this.font, tip, mouseX, mouseY);
+        } else if (hovered != null) {
             boolean isSelected = selectedIds.contains(hovered.id());
             Component statusLine;
             if (isSelected) {
@@ -399,6 +632,18 @@ public class ItemPickerScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (mode == PickerMode.CHEST_FILTER && (button == 0 || button == 1) && !presetTabs.isEmpty()) {
+            for (int i = 0; i < presetTabs.size(); i++) {
+                int tx = getTabX(i);
+                int ty = getTabY(i);
+                if (mouseX >= tx - 2 && mouseX < tx + TAB_SIZE + 2
+                        && mouseY >= ty && mouseY < ty + TAB_SIZE) {
+                    handlePresetTabClick(presetTabs.get(i), button);
+                    return true;
+                }
+            }
+        }
+
         if (button == 0) {
             int startIdx = page * PER_PAGE;
             for (int i = 0; i < PER_PAGE; i++) {

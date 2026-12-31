@@ -10,7 +10,9 @@
     "MixinMaidCheckRateTask",
     "MixinMaidMoveToBlockTask"
   ],
-  "client": [],
+  "client": [
+    "MixinMaidConfigContainerGui"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

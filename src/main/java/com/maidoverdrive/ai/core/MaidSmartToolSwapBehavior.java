@@ -50,7 +50,8 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
-        if (!MaidOverdriveConfig.ENABLE_AUTO_TOOL_SWAP.get()) {
+        if (!MaidOverdriveConfig.ENABLE_AUTO_TOOL_SWAP.get()
+                || MaidAutoAttackBehavior.isEngagedInCombat(maid)) {
             return false;
         }
         if (cooldown > 0) {
@@ -131,6 +132,9 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
+        if (MaidAutoAttackBehavior.isEngagedInCombat(maid)) {
+            return false;
+        }
         Predicate<ItemStack> matcher = getRequiredToolMatcher(maid.getTask());
         return restockChestPos != null
                 && matcher != null

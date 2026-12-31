@@ -2,6 +2,7 @@ package com.maidoverdrive.event;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.MaidOverdriveMod;
+import com.maidoverdrive.ai.core.MaidAutoAttackBehavior;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.ai.task.MaidChefTask;
 import com.maidoverdrive.ai.task.MaidCrafterTask;
@@ -130,6 +131,7 @@ public final class MaidDropCaptureEvents {
     public static void onServerStopped(ServerStoppedEvent event) {
         MaidStatusTracker.clearServerCaches();
         MaidStuckRecoveryBehavior.clearAll();
+        MaidAutoAttackBehavior.clearAll();
         MaidStripMinerTask.clearAllOrigins();
         MaidLumberjackPlantTask.clearAllPendingSpots();
         MaidRancherTask.clearAllCooldowns();
@@ -140,6 +142,7 @@ public final class MaidDropCaptureEvents {
     private static void cleanupMaidTransientState(UUID maidId) {
         MaidStatusTracker.removeMaid(maidId);
         MaidStuckRecoveryBehavior.removeMaid(maidId);
+        MaidAutoAttackBehavior.removeMaid(maidId);
         MaidLumberjackPlantTask.removeMaidPendingSpots(maidId);
     }
 
