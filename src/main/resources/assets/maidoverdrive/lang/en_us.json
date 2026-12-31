@@ -40,5 +40,13 @@
   "gui.maidoverdrive.filter.clear": "Clear",
   "gui.maidoverdrive.filter.chest": "Chest: %s, %s, %s",
   "gui.maidoverdrive.filter.chest.none": "Chest: Auto (Nearest)",
-  "gui.maidoverdrive.filter.clear_chest": "Unlink"
+  "gui.maidoverdrive.filter.clear_chest": "Unlink",
+  "gui.maidoverdrive.filter.pick": "Pick",
+  "gui.maidoverdrive.picker.title": "Pick Blocks (%s selected)",
+  "gui.maidoverdrive.picker.search_hint": "Search blocks by name or ID...",
+  "gui.maidoverdrive.picker.selected_only.on": "Selected: ON",
+  "gui.maidoverdrive.picker.selected_only.off": "Selected: ALL",
+  "gui.maidoverdrive.picker.done": "Done",
+  "gui.maidoverdrive.picker.tooltip.selected": "Selected (Click to remove)",
+  "gui.maidoverdrive.picker.tooltip.unselected": "Click to add to filter"
 }

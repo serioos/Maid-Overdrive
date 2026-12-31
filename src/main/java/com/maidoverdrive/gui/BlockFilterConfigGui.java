@@ -8,10 +8,10 @@ import com.maidoverdrive.task.TaskLumberjack;
 import com.maidoverdrive.task.TaskMiner;
 import com.maidoverdrive.task.TaskShoveler;
 import com.maidoverdrive.util.BlockFilterHelper;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 
@@ -21,8 +21,7 @@ import java.util.Optional;
 
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
- * Lets players toggle Whitelist/Blacklist, Vein/Tree mode, Replant mode, add/remove block IDs or #tags,
- * apply quick presets, and view/unlink the maid's bound chest.
+ * Supports manual Block ID/#tag entry, a visual Block Picker window, presets, toggles, and chest unlinking.
  */
 public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigContainer> {
     private static final int ROWS_PER_PAGE = 4;
@@ -88,15 +87,28 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                     syncAndRebuild();
                 }).bounds(startX + 116, startY + 18, 45, 16).build());
 
-        // Row 3: Input EditBox + Add button
-        this.inputBox = new EditBox(this.font, startX, startY + 38, 122, 16, Component.literal("Block ID or #tag"));
+        // Row 3: Manual Input EditBox + Add button + Visual Pick button
+        this.inputBox = new EditBox(this.font, startX, startY + 38, 92, 16, Component.literal("Block ID or #tag"));
         this.inputBox.setMaxLength(96);
         this.inputBox.setHint(Component.literal("minecraft:iron_ore"));
         this.addRenderableWidget(this.inputBox);
 
         this.addRenderableWidget(Button.builder(
                 Component.translatable("gui.maidoverdrive.filter.add"),
-                btn -> addFromInput()).bounds(startX + 125, startY + 38, 36, 16).build());
+                btn -> addFromInput()).bounds(startX + 94, startY + 38, 32, 16).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.maidoverdrive.filter.pick"),
+                btn -> Minecraft.getInstance().setScreen(new BlockPickerScreen(
+                        this,
+                        this.maid,
+                        this.localData,
+                        updated -> {
+                            this.localData = updated;
+                            OverdriveNetwork.CHANNEL.sendToServer(
+                                    new SyncBlockFilterPacket(this.maid.getId(), updated));
+                        }
+                ))).bounds(startX + 128, startY + 38, 33, 16).build());
 
         // Row 4..7: Paginated block entries with delete buttons
         List<String> entries = localData.getEntries();
@@ -181,7 +193,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             if (this.inputBox.keyPressed(keyCode, scanCode, modifiers)) {
                 return true;
             }
-            if (keyCode != 256) { // Prevent inventory key closing GUI while typing
+            if (keyCode != 256) {
                 return true;
             }
         }

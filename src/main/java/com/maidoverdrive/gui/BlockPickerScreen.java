@@ -1,0 +1,346 @@
+package com.maidoverdrive.gui;
+
+import com.github.tartaricacid.touhoulittlemaid.api.task.IMaidTask;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.task.TaskLumberjack;
+import com.maidoverdrive.task.TaskMiner;
+import com.maidoverdrive.task.TaskShoveler;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.Tags;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import java.util.*;
+import java.util.function.Consumer;
+
+/**
+ * Visual icon-grid block picker screen with live search and click-to-toggle selection.
+ * Automatically discovers all eligible vanilla & modded blocks for the maid's active task.
+ */
+public class BlockPickerScreen extends Screen {
+    private static final int PANEL_W = 256;
+    private static final int PANEL_H = 216;
+    private static final int COLS = 10;
+    private static final int ROWS = 6;
+    private static final int PER_PAGE = COLS * ROWS;
+    private static final int CELL_SIZE = 22;
+
+    private record BlockOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
+
+    private final Screen parent;
+    private final EntityMaid maid;
+    private final Consumer<BlockFilterData> onUpdate;
+
+    private BlockFilterData currentData;
+    private final Set<String> selectedIds;
+    private final List<BlockOption> allEligible;
+    private List<BlockOption> filtered = new ArrayList<>();
+
+    private EditBox searchBox;
+    private Button prevBtn;
+    private Button nextBtn;
+    private Button selectedOnlyBtn;
+
+    private boolean selectedOnly = false;
+    private int page = 0;
+    private int panelX;
+    private int panelY;
+    private int gridX;
+    private int gridY;
+
+    public BlockPickerScreen(Screen parent, EntityMaid maid, BlockFilterData initialData,
+                             Consumer<BlockFilterData> onUpdate) {
+        super(Component.translatable("gui.maidoverdrive.picker.title", initialData.getEntries().size()));
+        this.parent = parent;
+        this.maid = maid;
+        this.currentData = initialData;
+        this.onUpdate = onUpdate;
+        this.selectedIds = new LinkedHashSet<>(initialData.getEntries());
+        this.allEligible = collectEligibleBlocks(maid.getTask());
+    }
+
+    private static List<BlockOption> collectEligibleBlocks(IMaidTask task) {
+        List<BlockOption> options = new ArrayList<>();
+        for (Map.Entry<ResourceKey<Block>, Block> entry : ForgeRegistries.BLOCKS.getEntries()) {
+            Block block = entry.getValue();
+            Item item = block.asItem();
+            if (item == Items.AIR) {
+                continue;
+            }
+            BlockState state = block.defaultBlockState();
+            if (state.isAir() || block.defaultDestroyTime() < 0) {
+                continue;
+            }
+
+            boolean eligible = false;
+            boolean priority = false;
+
+            if (task instanceof TaskLumberjack) {
+                eligible = state.is(BlockTags.LOGS);
+                priority = eligible;
+            } else if (task instanceof TaskMiner) {
+                boolean isOre = state.is(Tags.Blocks.ORES);
+                eligible = isOre || state.is(BlockTags.MINEABLE_WITH_PICKAXE);
+                priority = isOre;
+            } else if (task instanceof TaskShoveler) {
+                eligible = state.is(BlockTags.MINEABLE_WITH_SHOVEL);
+                priority = state.is(BlockTags.SAND)
+                        || state.is(Tags.Blocks.GRAVEL)
+                        || state.is(BlockTags.DIRT)
+                        || block == Blocks.CLAY
+                        || block == Blocks.SOUL_SAND
+                        || block == Blocks.SOUL_SOIL;
+            } else {
+                eligible = true;
+            }
+
+            if (eligible) {
+                ResourceLocation rl = entry.getKey().location();
+                String idStr = rl.toString();
+                ItemStack icon = new ItemStack(item);
+                String name = icon.getHoverName().getString();
+                String search = (name + " " + idStr).toLowerCase(Locale.ROOT);
+                options.add(new BlockOption(idStr, name, search, icon, priority));
+            }
+        }
+
+        // Priority blocks first (e.g. ores for Miner, sand/dirt/gravel/clay for Shoveler), then alphabetical
+        options.sort((a, b) -> {
+            if (a.priority() != b.priority()) {
+                return a.priority() ? -1 : 1;
+            }
+            return a.displayName().compareToIgnoreCase(b.displayName());
+        });
+        return options;
+    }
+
+    @Override
+    protected void init() {
+        this.panelX = (this.width - PANEL_W) / 2;
+        this.panelY = (this.height - PANEL_H) / 2;
+        this.gridX = this.panelX + (PANEL_W - COLS * CELL_SIZE) / 2;
+        this.gridY = this.panelY + 46;
+
+        String prevQuery = this.searchBox != null ? this.searchBox.getValue() : "";
+        this.searchBox = new EditBox(this.font, this.panelX + 12, this.panelY + 22, 152, 18,
+                Component.translatable("gui.maidoverdrive.picker.search_hint"));
+        this.searchBox.setMaxLength(64);
+        this.searchBox.setHint(Component.translatable("gui.maidoverdrive.picker.search_hint"));
+        this.searchBox.setValue(prevQuery);
+        this.searchBox.setResponder(q -> {
+            this.page = 0;
+            refreshFiltered();
+        });
+        this.addRenderableWidget(this.searchBox);
+        this.setInitialFocus(this.searchBox);
+
+        this.selectedOnlyBtn = this.addRenderableWidget(Button.builder(
+                Component.translatable(selectedOnly
+                        ? "gui.maidoverdrive.picker.selected_only.on"
+                        : "gui.maidoverdrive.picker.selected_only.off"),
+                btn -> {
+                    selectedOnly = !selectedOnly;
+                    page = 0;
+                    btn.setMessage(Component.translatable(selectedOnly
+                            ? "gui.maidoverdrive.picker.selected_only.on"
+                            : "gui.maidoverdrive.picker.selected_only.off"));
+                    refreshFiltered();
+                }).bounds(this.panelX + 168, this.panelY + 22, 76, 18).build());
+
+        int footerY = this.panelY + PANEL_H - 26;
+        this.prevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
+            if (page > 0) {
+                page--;
+                updatePageButtons();
+            }
+        }).bounds(this.panelX + 12, footerY, 22, 18).build());
+
+        this.nextBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
+            if ((page + 1) * PER_PAGE < filtered.size()) {
+                page++;
+                updatePageButtons();
+            }
+        }).bounds(this.panelX + 86, footerY, 22, 18).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.maidoverdrive.picker.done"),
+                btn -> this.onClose())
+                .bounds(this.panelX + PANEL_W - 68, footerY, 56, 18).build());
+
+        refreshFiltered();
+    }
+
+    private void refreshFiltered() {
+        String query = this.searchBox != null ? this.searchBox.getValue().trim().toLowerCase(Locale.ROOT) : "";
+        List<BlockOption> next = new ArrayList<>();
+        for (BlockOption opt : allEligible) {
+            if (selectedOnly && !selectedIds.contains(opt.id())) {
+                continue;
+            }
+            if (query.isEmpty() || opt.searchText().contains(query)) {
+                next.add(opt);
+            }
+        }
+        this.filtered = next;
+        int maxPage = Math.max(0, (filtered.size() - 1) / PER_PAGE);
+        if (page > maxPage) {
+            page = maxPage;
+        }
+        updatePageButtons();
+    }
+
+    private void updatePageButtons() {
+        if (prevBtn != null) {
+            prevBtn.active = page > 0;
+        }
+        if (nextBtn != null) {
+            nextBtn.active = (page + 1) * PER_PAGE < filtered.size();
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        this.renderBackground(graphics);
+
+        // Panel background & border
+        graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, 0xEE1E2028);
+        graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, 0xFF5A6275);
+
+        // Title
+        Component titleText = Component.translatable("gui.maidoverdrive.picker.title", selectedIds.size());
+        graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, 0xFFFFFFFF, true);
+
+        // Page indicator
+        int totalPages = Math.max(1, (filtered.size() + PER_PAGE - 1) / PER_PAGE);
+        String pageLabel = (page + 1) + " / " + totalPages;
+        int labelW = this.font.width(pageLabel);
+        graphics.drawString(this.font, pageLabel, panelX + 60 - labelW / 2, panelY + PANEL_H - 21, 0xFFCCCCCC, false);
+
+        // Render widgets (Search box & buttons)
+        super.render(graphics, mouseX, mouseY, partialTick);
+
+        // Render icon grid
+        BlockOption hovered = null;
+        int startIdx = page * PER_PAGE;
+        for (int i = 0; i < PER_PAGE; i++) {
+            int idx = startIdx + i;
+            if (idx >= filtered.size()) break;
+
+            BlockOption opt = filtered.get(idx);
+            int col = i % COLS;
+            int row = i / COLS;
+            int cx = gridX + col * CELL_SIZE;
+            int cy = gridY + row * CELL_SIZE;
+
+            boolean isSelected = selectedIds.contains(opt.id());
+            boolean isHovered = mouseX >= cx && mouseX < cx + CELL_SIZE - 2
+                    && mouseY >= cy && mouseY < cy + CELL_SIZE - 2;
+
+            // Cell background & outline
+            int bg = isSelected ? 0xAA226B3A : (isHovered ? 0xAA3A4258 : 0xAA2A2D38);
+            int border = isSelected ? 0xFF4ADE80 : (isHovered ? 0xFFFFFFFF : 0xFF3E4454);
+            graphics.fill(cx, cy, cx + CELL_SIZE - 2, cy + CELL_SIZE - 2, bg);
+            graphics.renderOutline(cx, cy, CELL_SIZE - 2, CELL_SIZE - 2, border);
+
+            // Block icon
+            graphics.renderItem(opt.icon(), cx + 2, cy + 2);
+
+            if (isHovered) {
+                hovered = opt;
+            }
+        }
+
+        // Render tooltip for hovered block
+        if (hovered != null) {
+            boolean isSelected = selectedIds.contains(hovered.id());
+            List<Component> tip = List.of(
+                    Component.literal(hovered.displayName()).withStyle(ChatFormatting.WHITE),
+                    Component.literal(hovered.id()).withStyle(ChatFormatting.GRAY),
+                    Component.translatable(isSelected
+                            ? "gui.maidoverdrive.picker.tooltip.selected"
+                            : "gui.maidoverdrive.picker.tooltip.unselected")
+                            .withStyle(isSelected ? ChatFormatting.GREEN : ChatFormatting.YELLOW)
+            );
+            graphics.renderComponentTooltip(this.font, tip, mouseX, mouseY);
+        }
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0) {
+            int startIdx = page * PER_PAGE;
+            for (int i = 0; i < PER_PAGE; i++) {
+                int idx = startIdx + i;
+                if (idx >= filtered.size()) break;
+
+                int col = i % COLS;
+                int row = i / COLS;
+                int cx = gridX + col * CELL_SIZE;
+                int cy = gridY + row * CELL_SIZE;
+
+                if (mouseX >= cx && mouseX < cx + CELL_SIZE - 2
+                        && mouseY >= cy && mouseY < cy + CELL_SIZE - 2) {
+                    toggleBlock(filtered.get(idx).id());
+                    return true;
+                }
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (delta < 0 && (page + 1) * PER_PAGE < filtered.size()) {
+            page++;
+            updatePageButtons();
+            return true;
+        } else if (delta > 0 && page > 0) {
+            page--;
+            updatePageButtons();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    private void toggleBlock(String blockId) {
+        if (selectedIds.contains(blockId)) {
+            selectedIds.remove(blockId);
+        } else {
+            selectedIds.add(blockId);
+        }
+        currentData = currentData.withEntries(new ArrayList<>(selectedIds));
+        onUpdate.accept(currentData);
+        Minecraft.getInstance().getSoundManager().play(
+                SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        if (selectedOnly) {
+            refreshFiltered();
+        }
+    }
+
+    @Override
+    public void onClose() {
+        Minecraft.getInstance().setScreen(this.parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}
