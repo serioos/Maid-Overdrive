@@ -13,6 +13,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import com.google.common.collect.Lists;
 import java.util.List;
 
 public class TaskComposter extends AbstractFilterableTask {
@@ -36,7 +37,7 @@ public class TaskComposter extends AbstractFilterableTask {
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
-        return List.of(
+        return Lists.newArrayList(
                 Pair.of(5, new MaidComposterTask())
         );
     }

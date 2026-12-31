@@ -15,6 +15,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import com.google.common.collect.Lists;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -39,7 +40,7 @@ public class TaskShoveler extends AbstractFilterableTask {
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
-        return List.of(
+        return Lists.newArrayList(
                 Pair.of(5, new MaidShovelerMoveTask(0.65f)),
                 Pair.of(6, new MaidShovelerDigTask())
         );
@@ -47,6 +48,6 @@ public class TaskShoveler extends AbstractFilterableTask {
 
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
-        return List.of(Pair.of("has_shovel", MaidToolHelper::hasUsableShovel));
+        return Lists.newArrayList(Pair.of("has_shovel", MaidToolHelper::hasUsableShovel));
     }
 }

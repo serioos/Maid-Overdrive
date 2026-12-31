@@ -14,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import com.google.common.collect.Lists;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -38,7 +39,7 @@ public class TaskGardener extends AbstractFilterableTask {
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
-        return List.of(
+        return Lists.newArrayList(
                 Pair.of(5, new MaidGardenerMoveTask(0.65f)),
                 Pair.of(6, new MaidGardenerBonemealTask())
         );
@@ -46,7 +47,7 @@ public class TaskGardener extends AbstractFilterableTask {
 
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
-        return List.of(Pair.of("has_bonemeal", m ->
+        return Lists.newArrayList(Pair.of("has_bonemeal", m ->
                 com.github.tartaricacid.touhoulittlemaid.util.ItemsUtil.isStackIn(m, s -> s.is(Items.BONE_MEAL))));
     }
 }

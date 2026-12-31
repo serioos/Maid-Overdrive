@@ -5,37 +5,29 @@
   "item.maidoverdrive.binding_wand.tooltip.help1": "Shift + Right-Click chest/barrel to copy container",
   "item.maidoverdrive.binding_wand.tooltip.help2": "Shift + Right-Click any block to copy block ID",
   "item.maidoverdrive.binding_wand.tooltip.help3": "Right-Click a Maid to link chest or toggle block filter",
-
   "message.maidoverdrive.wand.chest_saved": "Copied container at [%s, %s, %s]. Right-click a maid to link.",
   "message.maidoverdrive.wand.block_saved": "Copied block '%s'. Right-click a maid to add/remove from her filter.",
   "message.maidoverdrive.wand.chest_linked": "Linked container [%s, %s, %s] to %s!",
   "message.maidoverdrive.wand.block_added": "Added '%s' to %s's block filter.",
   "message.maidoverdrive.wand.block_removed": "Removed '%s' from %s's block filter.",
   "message.maidoverdrive.wand.empty": "Shift + Right-Click a chest or block first!",
-
   "task.maidoverdrive.lumberjack": "Lumberjack",
   "task.maidoverdrive.lumberjack.desc": "Fells verified natural trees (never player houses!), collects logs, and replants saplings. Configure allowed logs in Task Config or with the Binding Wand.",
   "task.maidoverdrive.lumberjack.condition.has_axe": "Has an Axe in mainhand or inventory",
-
   "task.maidoverdrive.miner": "Vein Miner",
   "task.maidoverdrive.miner.desc": "Vein-mines selected ores and blocks safely (avoids lava, respects Fortune/Silk Touch). Configure target blocks in Task Config or with the Binding Wand.",
   "task.maidoverdrive.miner.condition.has_pickaxe": "Has a Pickaxe in mainhand or inventory",
-
   "task.maidoverdrive.shoveler": "Excavator",
   "task.maidoverdrive.shoveler.desc": "Gathers selected soft blocks (sand, dirt, gravel, clay, etc.) with optional cluster digging. Configure target blocks in Task Config or with the Binding Wand.",
   "task.maidoverdrive.shoveler.condition.has_shovel": "Has a Shovel in mainhand or inventory",
-
-  "task.maidoverdrive.chef": "Campfire & Smoker Chef",
+  "task.maidoverdrive.chef": "Chef",
   "task.maidoverdrive.chef.desc": "Cooks raw items from a linked chest on nearby Campfires, Smokers, and Furnaces, refuels them, and returns finished goods to the chest.",
   "task.maidoverdrive.chef.condition.has_chest": "Link a chest with the Binding Wand (or place one nearby)",
-
-  "task.maidoverdrive.gardener": "Bonemeal Gardener",
+  "task.maidoverdrive.gardener": "Bonemealer",
   "task.maidoverdrive.gardener.desc": "Accelerates nearby crops, saplings, berries, and moss using Bone Meal from her inventory or linked chest.",
   "task.maidoverdrive.gardener.condition.has_bonemeal": "Has Bone Meal in inventory or linked chest",
-
   "task.maidoverdrive.composter": "Composter",
   "task.maidoverdrive.composter.desc": "Turns surplus seeds, leaves, saplings, and organic items from her linked chest or inventory into Bone Meal using nearby Composters.",
-
   "gui.maidoverdrive.filter.title": "Maid Overdrive - Task Filter",
   "gui.maidoverdrive.filter.mode.whitelist": "Mode: Whitelist",
   "gui.maidoverdrive.filter.mode.blacklist": "Mode: Blacklist",

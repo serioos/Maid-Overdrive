@@ -8,6 +8,7 @@ import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 
+import com.google.common.collect.Lists;
 import java.util.List;
 
 /**
@@ -20,14 +21,14 @@ public class OverdriveMaidBrain implements IExtraMaidBrain {
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> getCoreBehaviors() {
-        return List.of(
+        return Lists.newArrayList(
                 Pair.of(2, new MaidStuckRecoveryBehavior())
         );
     }
 
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> getWorkBehaviors() {
-        return List.of(
+        return Lists.newArrayList(
                 Pair.of(3, new MaidSmartToolSwapBehavior()),
                 Pair.of(4, new MaidSmartDepositBehavior())
         );

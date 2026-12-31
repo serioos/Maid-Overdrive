@@ -29,7 +29,8 @@ public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
 
     public MaidStuckRecoveryBehavior() {
         super(ImmutableMap.of(
-                MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_PRESENT
+                MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_PRESENT,
+                InitEntities.TARGET_POS.get(), MemoryStatus.VALUE_PRESENT
         ), 60);
     }
 
