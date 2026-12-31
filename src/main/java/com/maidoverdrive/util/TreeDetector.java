@@ -2,6 +2,7 @@ package com.maidoverdrive.util;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.registries.ForgeRegistries;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
@@ -33,12 +35,28 @@ public final class TreeDetector {
      * tree's bottom log is buried in dirt or on a hillside!).
      */
     public static boolean isNaturalTreeLog(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        BlockPos origin = pos.immutable();
-        BlockState state = level.getBlockState(origin);
-        if (!BlockFilterHelper.matchesLogFilter(maid, state)) {
+        return isNaturalTreeLog(level, BlockFilterHelper.getProfile(maid), pos, null);
+    }
+
+    /**
+     * Fast overload accepting a cached TaskFilterProfile and an optional per-scan rejectedLogs
+     * set so player-built wooden structures are only BFS-evaluated once per scan.
+     */
+    public static boolean isNaturalTreeLog(ServerLevel level, TaskFilterProfile profile, BlockPos pos,
+                                           @Nullable Set<BlockPos> rejectedLogsOut) {
+        if (rejectedLogsOut != null && rejectedLogsOut.contains(pos)) {
             return false;
         }
-        return !collectTreeLogs(level, maid, origin, state.getBlock()).isEmpty();
+        BlockPos origin = pos.immutable();
+        BlockState state = level.getBlockState(origin);
+        if (!BlockFilterHelper.matchesLogFilter(profile, state)) {
+            return false;
+        }
+        return !collectTreeLogs(level, profile, origin, state.getBlock(), rejectedLogsOut).isEmpty();
+    }
+
+    public static List<BlockPos> collectTreeLogs(ServerLevel level, EntityMaid maid, BlockPos startPos, Block startBlock) {
+        return collectTreeLogs(level, BlockFilterHelper.getProfile(maid), startPos, startBlock, null);
     }
 
     /**
@@ -46,36 +64,53 @@ public final class TreeDetector {
      * 2x2 trunks, and twisted branches are all felled cleanly) in top-down order.
      * Returns empty if player building blocks frame the trunk or no natural canopy exists.
      */
-    public static List<BlockPos> collectTreeLogs(ServerLevel level, EntityMaid maid, BlockPos startPos, Block startBlock) {
+    public static List<BlockPos> collectTreeLogs(ServerLevel level, TaskFilterProfile profile,
+                                                 BlockPos startPos, Block startBlock,
+                                                 @Nullable Set<BlockPos> rejectedLogsOut) {
         BlockPos origin = startPos.immutable();
         int maxLogs = MaidOverdriveConfig.MAX_TREE_LOGS.get();
-        Set<BlockPos> visitedLogs = new HashSet<>();
+        Set<BlockPos> visitedLogs = new HashSet<>(32);
+        Set<BlockPos> seenStructureBlocks = new HashSet<>(8);
+        Set<BlockPos> seenLeaves = new HashSet<>(8);
         Queue<BlockPos> queue = new ArrayDeque<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
         queue.add(origin);
         visitedLogs.add(origin);
 
-        int naturalLeavesFound = 0;
-        int structureBlocksAdjacent = 0;
+        int topY = origin.getY();
 
         while (!queue.isEmpty() && visitedLogs.size() < maxLogs) {
             BlockPos current = queue.poll();
+            int cx = current.getX();
+            int cy = current.getY();
+            int cz = current.getZ();
+            if (cy > topY) {
+                topY = cy;
+            }
 
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
-                        BlockPos next = current.offset(dx, dy, dz);
-                        if (visitedLogs.contains(next)) continue;
+                        cursor.set(cx + dx, cy + dy, cz + dz);
+                        if (visitedLogs.contains(cursor)) continue;
 
-                        BlockState nextState = level.getBlockState(next);
-                        if (isMatchingTreeLog(maid, nextState, startBlock)) {
-                            visitedLogs.add(next);
-                            queue.add(next);
-                        } else if (isNaturalCanopy(nextState)) {
-                            naturalLeavesFound++;
+                        BlockState nextState = level.getBlockState(cursor);
+                        if (nextState.isAir()) continue;
+
+                        if (isMatchingTreeLog(profile, nextState, startBlock)) {
+                            BlockPos immutableNext = cursor.immutable();
+                            visitedLogs.add(immutableNext);
+                            queue.add(immutableNext);
+                        } else if (seenLeaves.size() < 2 && isNaturalCanopy(nextState)) {
+                            seenLeaves.add(cursor.immutable());
                         } else if (isPlayerStructureBlock(nextState)) {
-                            structureBlocksAdjacent++;
-                            if (structureBlocksAdjacent >= 3) {
+                            seenStructureBlocks.add(cursor.immutable());
+                            if (seenStructureBlocks.size() >= 3) {
+                                if (rejectedLogsOut != null) {
+                                    rejectedLogsOut.addAll(visitedLogs);
+                                }
                                 return Collections.emptyList();
                             }
                         }
@@ -85,20 +120,24 @@ public final class TreeDetector {
         }
 
         // Expanded canopy halo around top logs so tall/wide modded trees are always detected
-        if (naturalLeavesFound < 2) {
-            int topY = visitedLogs.stream().mapToInt(p -> p.getY()).max().orElse(origin.getY());
+        if (seenLeaves.size() < 2) {
             int checked = 0;
             outer:
             for (BlockPos logPos : visitedLogs) {
                 if (logPos.getY() >= topY - 3) {
+                    int lx = logPos.getX();
+                    int ly = logPos.getY();
+                    int lz = logPos.getZ();
                     for (int dx = -3; dx <= 3; dx++) {
                         for (int dy = 0; dy <= 3; dy++) {
                             for (int dz = -3; dz <= 3; dz++) {
                                 if (++checked > MAX_CANOPY_CHECKS) break outer;
-                                BlockState s = level.getBlockState(logPos.offset(dx, dy, dz));
+                                cursor.set(lx + dx, ly + dy, lz + dz);
+                                if (seenLeaves.contains(cursor)) continue;
+                                BlockState s = level.getBlockState(cursor);
                                 if (isNaturalCanopy(s)) {
-                                    naturalLeavesFound++;
-                                    if (naturalLeavesFound >= 2) break outer;
+                                    seenLeaves.add(cursor.immutable());
+                                    if (seenLeaves.size() >= 2) break outer;
                                 }
                             }
                         }
@@ -107,7 +146,10 @@ public final class TreeDetector {
             }
         }
 
-        if (naturalLeavesFound < 2) {
+        if (seenLeaves.size() < 2) {
+            if (rejectedLogsOut != null) {
+                rejectedLogsOut.addAll(visitedLogs);
+            }
             return Collections.emptyList();
         }
 
@@ -116,11 +158,11 @@ public final class TreeDetector {
         return result;
     }
 
-    private static boolean isMatchingTreeLog(EntityMaid maid, BlockState state, Block originBlock) {
+    private static boolean isMatchingTreeLog(TaskFilterProfile profile, BlockState state, Block originBlock) {
         if (state.getBlock() == originBlock) {
             return true;
         }
-        return BlockFilterHelper.isLogLikeBlock(state) && BlockFilterHelper.matchesLogFilter(maid, state);
+        return BlockFilterHelper.isLogLikeBlock(state) && BlockFilterHelper.matchesLogFilter(profile, state);
     }
 
     private static boolean isNaturalCanopy(BlockState state) {

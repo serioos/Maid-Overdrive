@@ -13,6 +13,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
@@ -26,6 +27,7 @@ import java.util.Optional;
  */
 public class MaidComposterTask extends Behavior<EntityMaid> {
     private BlockPos targetComposter = null;
+    private BlockPos cachedChest = null;
     private int scanCooldown = 0;
 
     public MaidComposterTask() {
@@ -44,26 +46,37 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
 
         int radius = Math.max(8, (int) maid.getRestrictRadius());
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
-        boolean hasOrganic = hasCompostableItem(level, maid, radius);
+        BlockPos maidPos = maid.blockPosition();
+        Optional<BlockPos> chestPosOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);
+        boolean hasOrganic = hasCompostableItem(level, maid, chestPosOpt);
 
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
-        for (BlockPos pos : BlockPos.betweenClosed(
-                center.offset(-radius, -3, -radius),
-                center.offset(radius, 3, radius))) {
-            BlockState state = level.getBlockState(pos);
-            if (!(state.getBlock() instanceof ComposterBlock)) continue;
-            int fill = state.getValue(ComposterBlock.LEVEL);
-            if (fill == 8 || (fill < 7 && hasOrganic)) {
-                double d = pos.distSqr(maid.blockPosition());
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = pos.immutable();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        for (int dy = -3; dy <= 3; dy++) {
+            int y = center.getY() + dy;
+            for (int dx = -radius; dx <= radius; dx++) {
+                int x = center.getX() + dx;
+                for (int dz = -radius; dz <= radius; dz++) {
+                    int z = center.getZ() + dz;
+                    cursor.set(x, y, z);
+                    BlockState state = level.getBlockState(cursor);
+                    if (!(state.getBlock() instanceof ComposterBlock)) continue;
+                    int fill = state.getValue(ComposterBlock.LEVEL);
+                    if (fill == 8 || (fill < 7 && hasOrganic)) {
+                        double d = cursor.distSqr(maidPos);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            best = cursor.immutable();
+                        }
+                    }
                 }
             }
         }
         if (best != null) {
             targetComposter = best;
+            cachedChest = chestPosOpt.orElse(null);
             return true;
         }
         return false;
@@ -88,41 +101,52 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
             BlockState state = level.getBlockState(targetComposter);
             if (state.getBlock() instanceof ComposterBlock) {
                 int fill = state.getValue(ComposterBlock.LEVEL);
-                int radius = Math.max(8, (int) maid.getRestrictRadius());
-                Optional<IItemHandler> chestOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius)
-                        .flatMap(p -> MaidChestHelper.getItemHandler(level, p));
+                Optional<IItemHandler> chestOpt = cachedChest != null
+                        ? MaidChestHelper.getItemHandler(level, cachedChest)
+                        : Optional.empty();
 
                 if (fill == 8) {
-                    // Harvest Bone Meal
-                    level.setBlock(targetComposter, state.setValue(ComposterBlock.LEVEL, 0), 3);
+                    // Harvest Bone Meal without ever voiding drops if inventories are full
+                    level.setBlock(targetComposter, state.setValue(ComposterBlock.LEVEL, 0), Block.UPDATE_ALL);
                     ItemStack boneMeal = new ItemStack(Items.BONE_MEAL);
+                    ItemStack rem = boneMeal;
                     if (chestOpt.isPresent()) {
-                        ItemStack rem = ItemHandlerHelper.insertItemStacked(chestOpt.get(), boneMeal, false);
-                        if (!rem.isEmpty()) {
-                            ItemHandlerHelper.insertItemStacked(maid.getAvailableBackpackInv(), rem, false);
-                        }
-                    } else {
-                        ItemHandlerHelper.insertItemStacked(maid.getAvailableBackpackInv(), boneMeal, false);
+                        rem = ItemHandlerHelper.insertItemStacked(chestOpt.get(), rem, false);
+                    }
+                    if (!rem.isEmpty()) {
+                        rem = ItemHandlerHelper.insertItemStacked(maid.getAvailableBackpackInv(), rem, false);
+                    }
+                    if (!rem.isEmpty()) {
+                        Block.popResource(level, targetComposter.above(), rem);
                     }
                     maid.swing(InteractionHand.MAIN_HAND);
                     maid.playSound(SoundEvents.COMPOSTER_EMPTY, 0.8f, 1.0f);
                 } else if (fill < 7) {
                     // Feed compostables until level 7 or out of items
+                    boolean fedAny = false;
                     while (fill < 7) {
                         ItemStack organic = takeCompostable(maid, chestOpt);
                         if (organic.isEmpty()) break;
+                        fedAny = true;
                         float chance = ComposterBlock.COMPOSTABLES.getFloat(organic.getItem());
                         if (level.random.nextFloat() < chance) {
                             fill = Math.min(7, fill + 1);
-                            level.setBlock(targetComposter, state.setValue(ComposterBlock.LEVEL, fill), 3);
-                            state = level.getBlockState(targetComposter);
+                            state = state.setValue(ComposterBlock.LEVEL, fill);
+                            level.setBlock(targetComposter, state, Block.UPDATE_ALL);
+                            if (fill == 7) {
+                                // Schedule vanilla ComposterBlock tick so level 7 converts to harvestable level 8
+                                level.scheduleTick(targetComposter, state.getBlock(), 20);
+                            }
                         }
+                    }
+                    if (fedAny) {
                         maid.swing(InteractionHand.MAIN_HAND);
                         maid.playSound(SoundEvents.COMPOSTER_FILL, 0.6f, 1.0f);
                     }
                 }
             }
             targetComposter = null;
+            cachedChest = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         } else if (maid.getNavigation().isDone()) {
             BehaviorUtils.setWalkAndLookTargetMemories(maid, targetComposter, 0.65f, 2);
@@ -132,15 +156,16 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
         targetComposter = null;
+        cachedChest = null;
     }
 
-    private boolean hasCompostableItem(ServerLevel level, EntityMaid maid, int radius) {
+    private boolean hasCompostableItem(ServerLevel level, EntityMaid maid, Optional<BlockPos> chestPosOpt) {
         IItemHandler inv = maid.getAvailableBackpackInv();
         for (int i = 0; i < inv.getSlots(); i++) {
             ItemStack s = inv.getStackInSlot(i);
             if (!s.isEmpty() && isSafeCompostable(s)) return true;
         }
-        return MaidChestHelper.findLinkedOrNearestChest(level, maid, radius)
+        return chestPosOpt
                 .flatMap(p -> MaidChestHelper.getItemHandler(level, p))
                 .map(chest -> {
                     for (int i = 0; i < chest.getSlots(); i++) {

@@ -3,6 +3,7 @@ package com.maidoverdrive.ai.task;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
@@ -13,16 +14,16 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
-import net.minecraft.world.item.PickaxeItem;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
 
 /**
- * Vein-mines filtered ores/blocks safely (avoiding lava, respecting Fortune/Silk Touch & durability).
+ * Vein-mines filtered ores/blocks safely (avoiding lava, respecting Fortune/Silk Touch,
+ * harvest tiers, & durability).
  */
 public class MaidMinerBreakTask extends Behavior<EntityMaid> {
-    private static final double REACH_DIST = 3.8;
+    public static final double REACH_DIST = 4.5D;
 
     public MaidMinerBreakTask() {
         super(ImmutableMap.of(
@@ -33,34 +34,43 @@ public class MaidMinerBreakTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         return maid.getBrain().getMemory(InitEntities.TARGET_POS.get())
-                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.position(), REACH_DIST))
+                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.getEyePosition(), REACH_DIST))
                 .orElse(false);
     }
 
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
-            BlockPos origin = tracker.currentBlockPosition();
+            BlockPos origin = tracker.currentBlockPosition().immutable();
             BlockState state = level.getBlockState(origin);
+            boolean brokeAny = false;
 
             if (BlockFilterHelper.matchesMinerFilter(maid, state)
-                    && MaidToolHelper.equipBestTool(maid, MaidToolHelper::isPickaxe)) {
+                    && MaidToolHelper.equipBestToolForBlock(maid, state, MaidToolHelper::isPickaxe)) {
 
                 TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
                 if (profile.isVeinMode()) {
                     int maxBlocks = MaidOverdriveConfig.MAX_VEIN_BLOCKS.get();
-                    List<BlockPos> vein = VeinFinder.findVein(level, origin, maxBlocks, true);
+                    List<BlockPos> vein = VeinFinder.findVein(level, origin, maid.blockPosition(), maxBlocks, true);
                     for (BlockPos blockPos : vein) {
-                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isPickaxe)) {
-                            if (!MaidToolHelper.equipBestTool(maid, MaidToolHelper::isPickaxe)) {
+                        BlockState currentState = level.getBlockState(blockPos);
+                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isPickaxe)
+                                || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {
+                            if (!MaidToolHelper.equipBestToolForBlock(maid, currentState, MaidToolHelper::isPickaxe)) {
                                 break;
                             }
                         }
-                        MaidToolHelper.breakBlockWithTool(level, maid, blockPos);
+                        if (MaidToolHelper.breakBlockWithTool(level, maid, blockPos)) {
+                            brokeAny = true;
+                        }
                     }
                 } else if (!VeinFinder.isAdjacentToLava(level, origin)) {
-                    MaidToolHelper.breakBlockWithTool(level, maid, origin);
+                    brokeAny = MaidToolHelper.breakBlockWithTool(level, maid, origin);
                 }
+            }
+
+            if (!brokeAny && !level.getBlockState(origin).isAir()) {
+                MaidStuckRecoveryBehavior.blacklistBriefly(maid, origin, gameTime);
             }
 
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());

@@ -41,14 +41,23 @@ public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
         if (expiry == null) return false;
         if (gameTime >= expiry) {
             map.remove(pos);
+            if (map.isEmpty()) {
+                TEMP_BLACKLIST.remove(maid.getUUID(), map);
+            }
             return false;
         }
         return true;
     }
 
     public static void blacklistBriefly(EntityMaid maid, BlockPos pos, long gameTime) {
+        // Periodic global cleanup to prevent dead/unloaded maids from leaking memory
+        if (TEMP_BLACKLIST.size() > 64) {
+            TEMP_BLACKLIST.entrySet().removeIf(entry -> {
+                entry.getValue().entrySet().removeIf(e -> gameTime >= e.getValue());
+                return entry.getValue().isEmpty();
+            });
+        }
         Map<BlockPos, Long> map = TEMP_BLACKLIST.computeIfAbsent(maid.getUUID(), id -> new ConcurrentHashMap<>());
-        // Opportunistic cleanup
         if (map.size() > 32) {
             map.entrySet().removeIf(e -> gameTime >= e.getValue());
         }
@@ -93,5 +102,10 @@ public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
             lastPos = maid.position();
             stuckTicks = 0;
         }
+    }
+
+    @Override
+    protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
+        stuckTicks = 0;
     }
 }

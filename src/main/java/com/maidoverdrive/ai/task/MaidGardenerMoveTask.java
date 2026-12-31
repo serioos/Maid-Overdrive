@@ -23,7 +23,8 @@ public class MaidGardenerMoveTask extends MaidMoveToBlockTask {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
-        return hasBonemeal(worldIn, maid) && super.checkExtraStartConditions(worldIn, maid);
+        // Rate-limit first via super.checkExtraStartConditions before checking inventory/chests
+        return super.checkExtraStartConditions(worldIn, maid) && hasBonemeal(worldIn, maid);
     }
 
     @Override

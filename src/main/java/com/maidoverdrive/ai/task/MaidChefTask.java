@@ -18,6 +18,7 @@ import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
@@ -26,14 +27,15 @@ import java.util.Optional;
 
 /**
  * Campfire, Smoker, Furnace & Blast Furnace Chef AI:
- * 1. Finds the maid's linked (or nearest) storage chest.
- * 2. Scans nearby cooking stations (lit Campfires, Smokers, Furnaces, Blast Furnaces).
+ * 1. Finds the maid's linked (or nearest) storage chest via chunk BlockEntity maps.
+ * 2. Scans nearby cooking stations via chunk BlockEntity maps with cached chest capabilities.
  * 3. Walks to stations that need tending:
- *    - Extracts finished cooked outputs and deposits them back into the chest.
- *    - Refuels Smokers/Furnaces from the chest when fuel is low.
+ *    - Extracts finished cooked outputs (only when chest has room) and empty fuel buckets.
+ *    - Refuels Smokers/Furnaces from the chest only when cooking or cookables exist.
  *    - Pulls matching raw cookable items from the chest and loads empty slots.
  */
 public class MaidChefTask extends Behavior<EntityMaid> {
+    private final SimpleContainer recipeProbe = new SimpleContainer(1);
     private BlockPos targetStation = null;
     private BlockPos sourceChest = null;
     private int scanCooldown = 0;
@@ -64,21 +66,41 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         }
         IItemHandler chestHandler = chestHandlerOpt.get();
 
-        // Also return any cooked items currently sitting in the maid's inventory back to the chest
+        // Pre-scan chest once per cycle instead of re-checking all recipes for every furnace
+        ChestSummary summary = summarizeChest(level, chestHandler);
+
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
+        BlockPos maidPos = maid.blockPosition();
         BlockPos bestStation = null;
         double bestDist = Double.MAX_VALUE;
 
-        for (BlockPos pos : BlockPos.betweenClosed(
-                center.offset(-radius, -3, -radius),
-                center.offset(radius, 3, radius))) {
-            BlockEntity be = level.getBlockEntity(pos);
-            if (be == null) continue;
-            if (stationNeedsAttention(level, pos, be, chestHandler)) {
-                double d = pos.distSqr(maid.blockPosition());
-                if (d < bestDist) {
-                    bestDist = d;
-                    bestStation = pos.immutable();
+        int minChunkX = (center.getX() - radius) >> 4;
+        int maxChunkX = (center.getX() + radius) >> 4;
+        int minChunkZ = (center.getZ() - radius) >> 4;
+        int maxChunkZ = (center.getZ() + radius) >> 4;
+
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (be.isRemoved()) continue;
+                    if (!(be instanceof CampfireBlockEntity) && !(be instanceof AbstractFurnaceBlockEntity)) {
+                        continue;
+                    }
+                    BlockPos pos = be.getBlockPos();
+                    if (Math.abs(pos.getX() - center.getX()) > radius
+                            || Math.abs(pos.getZ() - center.getZ()) > radius
+                            || Math.abs(pos.getY() - center.getY()) > 4) {
+                        continue;
+                    }
+                    if (stationNeedsAttention(level, pos, be, chestHandler, summary)) {
+                        double d = pos.distSqr(maidPos);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestStation = pos.immutable();
+                        }
+                    }
                 }
             }
         }
@@ -111,7 +133,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             MaidChestHelper.getItemHandler(level, sourceChest).ifPresent(chest -> {
                 BlockEntity be = level.getBlockEntity(targetStation);
                 if (be instanceof CampfireBlockEntity campfire) {
-                    tendCampfire(level, maid, targetStation, campfire, chest);
+                    tendCampfire(level, maid, campfire, chest);
                 } else if (be instanceof AbstractFurnaceBlockEntity furnace) {
                     tendFurnace(level, maid, furnace, chest);
                 }
@@ -126,45 +148,98 @@ public class MaidChefTask extends Behavior<EntityMaid> {
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
         targetStation = null;
+        sourceChest = null;
     }
 
-    private boolean stationNeedsAttention(ServerLevel level, BlockPos pos, BlockEntity be, IItemHandler chest) {
+    private record ChestSummary(boolean hasCampfireFood, boolean hasSmelting, boolean hasSmoking,
+                                boolean hasBlasting, boolean hasSmeltFuel, boolean hasSmokeFuel,
+                                boolean hasBlastFuel) {
+        boolean hasCookableFor(RecipeType<? extends AbstractCookingRecipe> type) {
+            if (type == RecipeType.SMOKING) return hasSmoking;
+            if (type == RecipeType.BLASTING) return hasBlasting;
+            if (type == RecipeType.CAMPFIRE_COOKING) return hasCampfireFood;
+            return hasSmelting;
+        }
+
+        boolean hasFuelFor(RecipeType<? extends AbstractCookingRecipe> type) {
+            if (type == RecipeType.SMOKING) return hasSmokeFuel;
+            if (type == RecipeType.BLASTING) return hasBlastFuel;
+            return hasSmeltFuel;
+        }
+    }
+
+    private ChestSummary summarizeChest(ServerLevel level, IItemHandler chest) {
+        boolean campfire = false, smelt = false, smoke = false, blast = false;
+        boolean smeltFuel = false, smokeFuel = false, blastFuel = false;
+        for (int i = 0; i < chest.getSlots(); i++) {
+            ItemStack s = chest.getStackInSlot(i);
+            if (s.isEmpty()) continue;
+            if (!smeltFuel && ForgeHooks.getBurnTime(s, RecipeType.SMELTING) > 0) smeltFuel = true;
+            if (!smokeFuel && ForgeHooks.getBurnTime(s, RecipeType.SMOKING) > 0) smokeFuel = true;
+            if (!blastFuel && ForgeHooks.getBurnTime(s, RecipeType.BLASTING) > 0) blastFuel = true;
+            if (!campfire && getCookTime(level, s, RecipeType.CAMPFIRE_COOKING) > 0) campfire = true;
+            if (!smelt && getCookTime(level, s, RecipeType.SMELTING) > 0) smelt = true;
+            if (!smoke && getCookTime(level, s, RecipeType.SMOKING) > 0) smoke = true;
+            if (!blast && getCookTime(level, s, RecipeType.BLASTING) > 0) blast = true;
+            if (campfire && smelt && smoke && blast && smeltFuel && smokeFuel && blastFuel) {
+                break;
+            }
+        }
+        return new ChestSummary(campfire, smelt, smoke, blast, smeltFuel, smokeFuel, blastFuel);
+    }
+
+    private boolean canInsertAtLeastOne(IItemHandler chest, ItemStack stack) {
+        ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, stack.copy(), true);
+        return remainder.getCount() < stack.getCount();
+    }
+
+    private boolean stationNeedsAttention(ServerLevel level, BlockPos pos, BlockEntity be,
+                                          IItemHandler chest, ChestSummary summary) {
         if (be instanceof CampfireBlockEntity campfire) {
+            if (!summary.hasCampfireFood()) {
+                return false;
+            }
             BlockState state = level.getBlockState(pos);
             if (!state.hasProperty(CampfireBlock.LIT) || !state.getValue(CampfireBlock.LIT)) {
                 return false;
             }
-            boolean hasFreeSlot = false;
             for (ItemStack slot : campfire.getItems()) {
                 if (slot.isEmpty()) {
-                    hasFreeSlot = true;
-                    break;
+                    return true;
                 }
             }
-            return hasFreeSlot && hasMatchingCookable(level, chest, RecipeType.CAMPFIRE_COOKING);
+            return false;
         }
 
         if (be instanceof AbstractFurnaceBlockEntity furnace) {
-            // 1. Output ready to collect?
-            if (!furnace.getItem(2).isEmpty()) {
+            // 1. Output ready to collect and chest has room?
+            ItemStack output = furnace.getItem(2);
+            if (!output.isEmpty() && canInsertAtLeastOne(chest, output)) {
                 return true;
             }
-            // 2. Needs fuel?
             RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
             ItemStack fuelSlot = furnace.getItem(1);
-            if (fuelSlot.isEmpty() && hasFuelInChest(chest, recipeType)) {
+            ItemStack inputSlot = furnace.getItem(0);
+
+            // 2. Spent non-fuel container (e.g. empty bucket from lava bucket) stuck in fuel slot?
+            if (!fuelSlot.isEmpty() && ForgeHooks.getBurnTime(fuelSlot, recipeType) <= 0
+                    && canInsertAtLeastOne(chest, fuelSlot)) {
                 return true;
             }
             // 3. Input slot empty and raw item available?
-            ItemStack inputSlot = furnace.getItem(0);
-            if (inputSlot.isEmpty() && hasMatchingCookable(level, chest, recipeType)) {
+            boolean hasCookable = summary.hasCookableFor(recipeType);
+            if (inputSlot.isEmpty() && hasCookable) {
+                return true;
+            }
+            // 4. Needs fuel (only when something is cooking or available to cook)?
+            if (fuelSlot.isEmpty() && summary.hasFuelFor(recipeType) && (!inputSlot.isEmpty() || hasCookable)) {
                 return true;
             }
         }
         return false;
     }
 
-    private void tendCampfire(ServerLevel level, EntityMaid maid, BlockPos pos,
+    private void tendCampfire(ServerLevel level, EntityMaid maid,
                               CampfireBlockEntity campfire, IItemHandler chest) {
         boolean acted = false;
         for (int s = 0; s < campfire.getItems().size(); s++) {
@@ -196,19 +271,19 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         ItemStack output = furnace.getItem(2);
         if (!output.isEmpty()) {
             ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, output.copy(), false);
-            furnace.setItem(2, remainder);
             if (remainder.getCount() < output.getCount()) {
+                furnace.setItem(2, remainder);
                 acted = true;
             }
         }
 
-        // 2. Refuel if empty
+        // 2. Remove spent non-fuel item (such as empty bucket from lava) from fuel slot
         ItemStack fuel = furnace.getItem(1);
-        if (fuel.isEmpty()) {
-            ItemStack extractedFuel = MaidChestHelper.extractMatching(chest,
-                    stack -> ForgeHooks.getBurnTime(stack, recipeType) > 0, 16);
-            if (!extractedFuel.isEmpty()) {
-                furnace.setItem(1, extractedFuel);
+        if (!fuel.isEmpty() && ForgeHooks.getBurnTime(fuel, recipeType) <= 0) {
+            ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, fuel.copy(), false);
+            if (remainder.getCount() < fuel.getCount()) {
+                furnace.setItem(1, remainder);
+                fuel = remainder;
                 acted = true;
             }
         }
@@ -220,6 +295,17 @@ public class MaidChefTask extends Behavior<EntityMaid> {
                     stack -> getCookTime(level, stack, recipeType) > 0, 16);
             if (!raw.isEmpty()) {
                 furnace.setItem(0, raw);
+                input = raw;
+                acted = true;
+            }
+        }
+
+        // 4. Refuel if empty and furnace has input to cook
+        if (fuel.isEmpty() && !input.isEmpty()) {
+            ItemStack extractedFuel = MaidChestHelper.extractMatching(chest,
+                    stack -> ForgeHooks.getBurnTime(stack, recipeType) > 0, 16);
+            if (!extractedFuel.isEmpty()) {
+                furnace.setItem(1, extractedFuel);
                 acted = true;
             }
         }
@@ -241,33 +327,14 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         return RecipeType.SMELTING;
     }
 
-    private boolean hasFuelInChest(IItemHandler chest, RecipeType<? extends AbstractCookingRecipe> recipeType) {
-        for (int i = 0; i < chest.getSlots(); i++) {
-            ItemStack s = chest.getStackInSlot(i);
-            if (!s.isEmpty() && ForgeHooks.getBurnTime(s, recipeType) > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean hasMatchingCookable(ServerLevel level, IItemHandler chest,
-                                        RecipeType<? extends AbstractCookingRecipe> recipeType) {
-        for (int i = 0; i < chest.getSlots(); i++) {
-            ItemStack s = chest.getStackInSlot(i);
-            if (!s.isEmpty() && getCookTime(level, s, recipeType) > 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private int getCookTime(ServerLevel level, ItemStack stack,
                             RecipeType<? extends AbstractCookingRecipe> recipeType) {
-        SimpleContainer container = new SimpleContainer(stack);
-        return level.getRecipeManager()
-                .getRecipeFor(recipeType, container, level)
+        recipeProbe.setItem(0, stack);
+        int time = level.getRecipeManager()
+                .getRecipeFor(recipeType, recipeProbe, level)
                 .map(AbstractCookingRecipe::getCookingTime)
                 .orElse(0);
+        recipeProbe.setItem(0, ItemStack.EMPTY);
+        return time;
     }
 }

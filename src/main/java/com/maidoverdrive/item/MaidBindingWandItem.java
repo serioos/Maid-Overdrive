@@ -5,6 +5,7 @@ import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -21,17 +22,17 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
  * Maid Binding Wand:
- * - Shift + Right-Click a container (chest/barrel/crate): copies container coordinates.
+ * - Shift + Right-Click a storage container (chest/barrel/crate): copies container coordinates.
  * - Shift + Right-Click any other block: copies that block's Registry ID.
  * - Right-Click a Maid you own: applies the copied container as her linked chest OR
  *   toggles the copied block ID inside her current task's active block filter!
@@ -60,7 +61,7 @@ public class MaidBindingWandItem extends Item {
         ItemStack stack = context.getItemInHand();
 
         BlockEntity be = level.getBlockEntity(pos);
-        boolean isContainer = be != null && be.getCapability(ForgeCapabilities.ITEM_HANDLER).isPresent();
+        boolean isContainer = MaidChestHelper.isStorageContainer(be);
 
         if (!level.isClientSide) {
             CompoundTag tag = stack.getOrCreateTag();
@@ -78,7 +79,7 @@ public class MaidBindingWandItem extends Item {
                 ResourceLocation blockKey = ForgeRegistries.BLOCKS.getKey(state.getBlock());
                 if (blockKey != null) {
                     tag.putString(TAG_MODE, MODE_BLOCK);
-                    tag.putString(TAG_BLOCK_ID, blockKey.toString());
+                    tag.putString(TAG_BLOCK_ID, blockKey.toString().toLowerCase(Locale.ROOT));
                     player.displayClientMessage(
                             Component.translatable("message.maidoverdrive.wand.block_saved",
                                     blockKey.toString()).withStyle(ChatFormatting.GREEN),
@@ -125,7 +126,7 @@ public class MaidBindingWandItem extends Item {
                     true);
             return InteractionResult.CONSUME;
         } else if (MODE_BLOCK.equals(mode)) {
-            String blockId = tag.getString(TAG_BLOCK_ID);
+            String blockId = tag.getString(TAG_BLOCK_ID).trim().toLowerCase(Locale.ROOT);
             String taskId = BlockFilterHelper.getTaskId(maid);
             TaskFilterProfile profile = current.getProfile(taskId);
             List<String> list = new ArrayList<>(profile.getActiveEntries());

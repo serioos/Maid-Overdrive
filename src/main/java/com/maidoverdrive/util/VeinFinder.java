@@ -5,48 +5,75 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
 /**
  * Bounded 26-neighbor BFS for vein mining and safe shovel excavation clusters.
+ * Uses MutableBlockPos for neighbor probing to minimize GC allocations.
  */
 public final class VeinFinder {
 
-    /**
-     * Collects up to maxBlocks connected blocks matching the same block type (or matching predicate),
-     * skipping any block directly bordering lava so the maid never burns herself or drops loot into lava.
-     */
     public static List<BlockPos> findVein(ServerLevel level, BlockPos origin, int maxBlocks, boolean avoidLava) {
-        Block targetBlock = level.getBlockState(origin).getBlock();
-        Set<BlockPos> visited = new HashSet<>();
-        List<BlockPos> result = new ArrayList<>();
-        Queue<BlockPos> queue = new ArrayDeque<>();
+        return findVein(level, origin, null, maxBlocks, avoidLava);
+    }
 
-        if (avoidLava && isAdjacentToLava(level, origin)) {
+    /**
+     * Collects up to maxBlocks connected blocks matching the same block type,
+     * skipping any block directly bordering lava and never mining out an unsafe block
+     * directly beneath the maid's feet.
+     */
+    public static List<BlockPos> findVein(ServerLevel level, BlockPos origin, @Nullable BlockPos maidPos,
+                                          int maxBlocks, boolean avoidLava) {
+        BlockPos start = origin.immutable();
+        Block targetBlock = level.getBlockState(start).getBlock();
+        BlockPos unsafeUnderMaid = null;
+        if (maidPos != null) {
+            BlockPos under = maidPos.below();
+            BlockPos twoBelow = under.below();
+            if (level.getBlockState(twoBelow).isAir() || !level.getFluidState(twoBelow).isEmpty()) {
+                unsafeUnderMaid = under;
+            }
+        }
+
+        if ((unsafeUnderMaid != null && start.equals(unsafeUnderMaid))
+                || (avoidLava && isAdjacentToLava(level, start))) {
             return Collections.emptyList();
         }
 
-        visited.add(origin);
-        queue.add(origin);
+        Set<BlockPos> visited = new HashSet<>(Math.min(maxBlocks * 2, 64));
+        List<BlockPos> result = new ArrayList<>(Math.min(maxBlocks, 32));
+        Queue<BlockPos> queue = new ArrayDeque<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        visited.add(start);
+        queue.add(start);
 
         while (!queue.isEmpty() && result.size() < maxBlocks) {
             BlockPos current = queue.poll();
             result.add(current);
 
+            int cx = current.getX();
+            int cy = current.getY();
+            int cz = current.getZ();
+
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
-                        BlockPos next = current.offset(dx, dy, dz);
-                        if (visited.contains(next)) continue;
-                        visited.add(next);
+                        cursor.set(cx + dx, cy + dy, cz + dz);
+                        if (visited.contains(cursor)) continue;
+                        if (unsafeUnderMaid != null && cursor.equals(unsafeUnderMaid)) continue;
 
-                        BlockState state = level.getBlockState(next);
+                        BlockState state = level.getBlockState(cursor);
                         if (state.getBlock() == targetBlock) {
-                            if (!avoidLava || !isAdjacentToLava(level, next)) {
-                                queue.add(next);
+                            BlockPos immutableNext = cursor.immutable();
+                            visited.add(immutableNext);
+                            if (!avoidLava || !isAdjacentToLava(level, immutableNext)) {
+                                queue.add(immutableNext);
                             }
                         }
                     }
@@ -62,32 +89,37 @@ public final class VeinFinder {
      */
     public static List<BlockPos> findShovelCluster(ServerLevel level, BlockPos origin,
                                                    BlockPos maidPos, int maxBlocks) {
-        Block targetBlock = level.getBlockState(origin).getBlock();
+        BlockPos start = origin.immutable();
+        Block targetBlock = level.getBlockState(start).getBlock();
         BlockPos underMaid = maidPos.below();
 
-        Set<BlockPos> visited = new HashSet<>();
-        List<BlockPos> result = new ArrayList<>();
-        Queue<BlockPos> queue = new ArrayDeque<>();
-
-        if (origin.equals(underMaid) || isAdjacentToLava(level, origin)) {
+        if (start.equals(underMaid) || isAdjacentToLava(level, start)) {
             return Collections.emptyList();
         }
 
-        visited.add(origin);
-        queue.add(origin);
+        Set<BlockPos> visited = new HashSet<>(Math.min(maxBlocks * 2, 32));
+        List<BlockPos> result = new ArrayList<>(Math.min(maxBlocks, 16));
+        Queue<BlockPos> queue = new ArrayDeque<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        visited.add(start);
+        queue.add(start);
 
         while (!queue.isEmpty() && result.size() < maxBlocks) {
             BlockPos current = queue.poll();
             result.add(current);
 
             for (Direction dir : Direction.values()) {
-                BlockPos next = current.relative(dir);
-                if (visited.contains(next) || next.equals(underMaid)) continue;
-                visited.add(next);
+                cursor.setWithOffset(current, dir);
+                if (visited.contains(cursor) || cursor.equals(underMaid)) continue;
 
-                BlockState state = level.getBlockState(next);
-                if (state.getBlock() == targetBlock && !isAdjacentToLava(level, next)) {
-                    queue.add(next);
+                BlockState state = level.getBlockState(cursor);
+                if (state.getBlock() == targetBlock) {
+                    BlockPos immutableNext = cursor.immutable();
+                    visited.add(immutableNext);
+                    if (!isAdjacentToLava(level, immutableNext)) {
+                        queue.add(immutableNext);
+                    }
                 }
             }
         }
@@ -97,8 +129,10 @@ public final class VeinFinder {
     }
 
     public static boolean isAdjacentToLava(ServerLevel level, BlockPos pos) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (Direction dir : Direction.values()) {
-            var fluid = level.getFluidState(pos.relative(dir));
+            cursor.setWithOffset(pos, dir);
+            FluidState fluid = level.getFluidState(cursor);
             if (fluid.is(Fluids.LAVA) || fluid.is(Fluids.FLOWING_LAVA)) {
                 return true;
             }

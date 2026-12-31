@@ -1,31 +1,35 @@
 package com.maidoverdrive.ai.task;
 
-import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToBlockTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
-import com.github.tartaricacid.touhoulittlemaid.entity.passive.MaidPathFindingBFS;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
-import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
-public class MaidShovelerMoveTask extends MaidMoveToBlockTask {
+public class MaidShovelerMoveTask extends AbstractGatheringMoveTask {
+    private TaskFilterProfile cachedProfile;
+
     public MaidShovelerMoveTask(float movementSpeed) {
-        super(movementSpeed, MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get());
+        super(movementSpeed, MaidShovelerDigTask.REACH_DIST);
     }
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
-        return MaidToolHelper.hasUsableShovel(maid) && super.checkExtraStartConditions(worldIn, maid);
+        return super.checkExtraStartConditions(worldIn, maid) && MaidToolHelper.hasUsableShovel(maid);
     }
 
     @Override
-    protected void start(ServerLevel worldIn, EntityMaid maid, long gameTimeIn) {
-        this.searchForDestination(worldIn, maid);
+    protected void beforeSearch(ServerLevel worldIn, EntityMaid maid) {
+        this.cachedProfile = BlockFilterHelper.getProfile(maid);
+    }
+
+    @Override
+    protected void afterSearch() {
+        this.cachedProfile = null;
     }
 
     @Override
@@ -37,22 +41,16 @@ public class MaidShovelerMoveTask extends MaidMoveToBlockTask {
             return false;
         }
         BlockState state = worldIn.getBlockState(pos);
-        if (!BlockFilterHelper.matchesShovelFilter(maid, state)) {
+        TaskFilterProfile profile = this.cachedProfile != null ? this.cachedProfile : BlockFilterHelper.getProfile(maid);
+        if (!BlockFilterHelper.matchesShovelFilter(profile, state)) {
+            return false;
+        }
+        if (!MaidToolHelper.canHarvestBlock(maid, state, MaidToolHelper::isShovel)) {
+            return false;
+        }
+        if (!maid.canDestroyBlock(pos)) {
             return false;
         }
         return !VeinFinder.isAdjacentToLava(worldIn, pos);
-    }
-
-    @Override
-    protected boolean checkPathReach(EntityMaid maid, MaidPathFindingBFS pathFinding, BlockPos pos) {
-        if (super.checkPathReach(maid, pathFinding, pos)) {
-            return true;
-        }
-        for (Direction dir : Direction.Plane.HORIZONTAL) {
-            if (pathFinding.canPathReach(pos.relative(dir))) {
-                return true;
-            }
-        }
-        return pathFinding.canPathReach(pos.above());
     }
 }

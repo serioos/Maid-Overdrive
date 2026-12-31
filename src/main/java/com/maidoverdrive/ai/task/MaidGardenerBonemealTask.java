@@ -16,6 +16,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BonemealableBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
+import net.minecraftforge.items.ItemHandlerHelper;
 
 /**
  * Applies Bone Meal to a target crop/sapling, pulling from the maid's inventory or linked chest.
@@ -30,7 +31,7 @@ public class MaidGardenerBonemealTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         return maid.getBrain().getMemory(InitEntities.TARGET_POS.get())
-                .map(t -> t.currentBlockPosition().closerToCenterThan(maid.position(), 3.2))
+                .map(t -> t.currentBlockPosition().closerToCenterThan(maid.getEyePosition(), 3.6D))
                 .orElse(false);
     }
 
@@ -46,6 +47,13 @@ public class MaidGardenerBonemealTask extends Behavior<EntityMaid> {
                     if (BoneMealItem.growCrop(bonemeal, level, pos)) {
                         level.levelEvent(1505, pos, 0);
                         maid.swing(InteractionHand.MAIN_HAND);
+                    }
+                    // Return unused bonemeal if growCrop failed instead of voiding it
+                    if (!bonemeal.isEmpty()) {
+                        ItemStack leftover = ItemHandlerHelper.insertItemStacked(maid.getAvailableBackpackInv(), bonemeal, false);
+                        if (!leftover.isEmpty()) {
+                            maid.spawnAtLocation(leftover);
+                        }
                     }
                 }
             }

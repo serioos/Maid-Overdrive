@@ -7,17 +7,20 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.*;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.ToolActions;
 import net.minecraftforge.items.IItemHandler;
+import net.minecraftforge.items.ItemHandlerHelper;
 
 import java.util.function.Predicate;
 
 /**
- * Smart tool selection, auto-swapping, durability protection, and drop-to-inventory block breaking.
+ * Smart tool selection, auto-swapping, harvest-tier checking, durability protection,
+ * and drop-to-inventory block breaking.
  */
 public final class MaidToolHelper {
 
@@ -31,6 +34,10 @@ public final class MaidToolHelper {
             return remaining > minDurability;
         }
         return true;
+    }
+
+    public static boolean canToolHarvest(ItemStack stack, BlockState state) {
+        return !state.requiresCorrectToolForDrops() || stack.isCorrectToolForDrops(state);
     }
 
     public static boolean isAxe(ItemStack stack) {
@@ -71,21 +78,55 @@ public final class MaidToolHelper {
     }
 
     /**
-     * Ensures the maid is holding the best usable tool matching toolMatcher in her mainhand.
-     * Swaps cleanly with her backpack/inventory if needed.
+     * Checks whether the maid currently holds or carries a usable tool matching toolMatcher
+     * that meets the harvest tier required by the given BlockState.
      */
-    public static boolean equipBestTool(EntityMaid maid, Predicate<ItemStack> toolMatcher) {
-        ItemStack current = maid.getMainHandItem();
-        if (isUsableTool(current, toolMatcher)) {
+    public static boolean canHarvestBlock(EntityMaid maid, BlockState state, Predicate<ItemStack> matcher) {
+        ItemStack main = maid.getMainHandItem();
+        if (isUsableTool(main, matcher) && canToolHarvest(main, state)) {
             return true;
         }
         IItemHandler inv = maid.getAvailableInv(false);
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack candidate = inv.getStackInSlot(i);
+            if (isUsableTool(candidate, matcher) && canToolHarvest(candidate, state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Ensures the maid is holding the highest-scoring usable tool matching toolMatcher
+     * in her mainhand, upgrading from weaker tools in inventory when available.
+     */
+    public static boolean equipBestTool(EntityMaid maid, Predicate<ItemStack> toolMatcher) {
+        return equipBestToolInternal(maid, null, toolMatcher);
+    }
+
+    /**
+     * Ensures the maid is holding the highest-scoring usable tool matching toolMatcher
+     * that can harvest the target BlockState (e.g., swapping from Stone Pickaxe to Iron/Diamond
+     * Pickaxe for Diamond/Gold/Redstone ore).
+     */
+    public static boolean equipBestToolForBlock(EntityMaid maid, BlockState state, Predicate<ItemStack> toolMatcher) {
+        return equipBestToolInternal(maid, state, toolMatcher);
+    }
+
+    private static boolean equipBestToolInternal(EntityMaid maid, BlockState targetState, Predicate<ItemStack> toolMatcher) {
+        ItemStack current = maid.getMainHandItem();
+        boolean currentValid = isUsableTool(current, toolMatcher)
+                && (targetState == null || canToolHarvest(current, targetState));
+        float currentScore = currentValid ? scoreTool(current) : -1f;
+
+        IItemHandler inv = maid.getAvailableInv(false);
         int bestSlot = -1;
-        float bestScore = -1f;
+        float bestScore = currentScore;
 
         for (int i = 0; i < inv.getSlots(); i++) {
             ItemStack candidate = inv.getStackInSlot(i);
             if (!isUsableTool(candidate, toolMatcher)) continue;
+            if (targetState != null && !canToolHarvest(candidate, targetState)) continue;
             float score = scoreTool(candidate);
             if (score > bestScore) {
                 bestScore = score;
@@ -94,19 +135,22 @@ public final class MaidToolHelper {
         }
 
         if (bestSlot < 0) {
-            return false;
+            return currentValid;
         }
 
         ItemStack extracted = inv.extractItem(bestSlot, 1, false);
         if (extracted.isEmpty()) {
-            return false;
+            return currentValid;
         }
         ItemStack oldMain = maid.getMainHandItem().copy();
         maid.setItemInHand(InteractionHand.MAIN_HAND, extracted);
         if (!oldMain.isEmpty()) {
             ItemStack leftover = inv.insertItem(bestSlot, oldMain, false);
             if (!leftover.isEmpty()) {
-                net.minecraftforge.items.ItemHandlerHelper.insertItemStacked(inv, leftover, false);
+                leftover = ItemHandlerHelper.insertItemStacked(inv, leftover, false);
+            }
+            if (!leftover.isEmpty()) {
+                maid.spawnAtLocation(leftover);
             }
         }
         return true;
@@ -117,8 +161,9 @@ public final class MaidToolHelper {
         if (stack.getItem() instanceof DiggerItem digger) {
             score += digger.getTier().getSpeed() * 2.0f + digger.getTier().getLevel() * 5.0f;
         }
-        score += stack.getEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.BLOCK_EFFICIENCY) * 2.0f;
-        score += stack.getEnchantmentLevel(net.minecraft.world.item.enchantment.Enchantments.BLOCK_FORTUNE) * 1.5f;
+        score += stack.getEnchantmentLevel(Enchantments.BLOCK_EFFICIENCY) * 2.0f;
+        score += stack.getEnchantmentLevel(Enchantments.BLOCK_FORTUNE) * 1.5f;
+        score += stack.getEnchantmentLevel(Enchantments.SILK_TOUCH) * 1.0f;
         return score;
     }
 
@@ -135,7 +180,7 @@ public final class MaidToolHelper {
             return false;
         }
         ItemStack tool = maid.getMainHandItem();
-        if (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state)) {
+        if (!canToolHarvest(tool, state)) {
             return false;
         }
 

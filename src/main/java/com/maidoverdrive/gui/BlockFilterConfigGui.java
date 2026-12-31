@@ -3,6 +3,7 @@ package com.maidoverdrive.gui;
 import com.github.tartaricacid.touhoulittlemaid.client.gui.entity.maid.task.MaidTaskConfigGui;
 import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
+import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.network.OverdriveNetwork;
 import com.maidoverdrive.network.SyncBlockFilterPacket;
 import com.maidoverdrive.task.TaskLumberjack;
@@ -19,6 +20,7 @@ import net.minecraft.world.entity.player.Inventory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -46,6 +48,13 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         return this.localData.getProfile(taskId());
     }
 
+    private void applyClientData(BlockFilterData updated) {
+        this.localData = updated;
+        if (OverdriveTaskDataKeys.BLOCK_FILTER != null) {
+            this.maid.setData(OverdriveTaskDataKeys.BLOCK_FILTER, updated);
+        }
+    }
+
     @Override
     protected void initAdditionWidgets() {
         super.initAdditionWidgets();
@@ -62,7 +71,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         ? "gui.maidoverdrive.filter.mode.whitelist"
                         : "gui.maidoverdrive.filter.mode.blacklist"),
                 btn -> {
-                    localData = localData.withProfile(taskId(), profile.withWhitelist(!profile.isWhitelist()));
+                    TaskFilterProfile p = currentProfile();
+                    applyClientData(localData.withProfile(taskId(), p.withWhitelist(!p.isWhitelist())));
                     page = 0;
                     syncAndRebuild();
                 }).bounds(startX, startY, 80, 16).build());
@@ -72,7 +82,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         ? "gui.maidoverdrive.filter.vein.on"
                         : "gui.maidoverdrive.filter.vein.off"),
                 btn -> {
-                    localData = localData.withProfile(taskId(), profile.withVeinMode(!profile.isVeinMode()));
+                    TaskFilterProfile p = currentProfile();
+                    applyClientData(localData.withProfile(taskId(), p.withVeinMode(!p.isVeinMode())));
                     syncAndRebuild();
                 }).bounds(startX + 83, startY, 78, 16).build());
 
@@ -83,7 +94,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                             ? "gui.maidoverdrive.filter.replant.on"
                             : "gui.maidoverdrive.filter.replant.off"),
                     btn -> {
-                        localData = localData.withProfile(taskId(), profile.withAutoReplant(!profile.isAutoReplant()));
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withAutoReplant(!p.isAutoReplant())));
                         syncAndRebuild();
                     })
                     .tooltip(Tooltip.create(Component.translatable("gui.maidoverdrive.filter.replant.tooltip")))
@@ -99,7 +111,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear"),
                     btn -> {
-                        localData = localData.withProfile(taskId(), profile.withActiveEntries(List.of()));
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withActiveEntries(List.of())));
                         page = 0;
                         syncAndRebuild();
                     }).bounds(startX + 117, startY + 18, 44, 16).build());
@@ -114,7 +127,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear"),
                     btn -> {
-                        localData = localData.withProfile(taskId(), profile.withActiveEntries(List.of()));
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withActiveEntries(List.of())));
                         page = 0;
                         syncAndRebuild();
                     }).bounds(startX + 83, startY + 18, 78, 16).build());
@@ -137,7 +151,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         this.maid,
                         this.localData,
                         updated -> {
-                            this.localData = updated;
+                            applyClientData(updated);
                             OverdriveNetwork.CHANNEL.sendToServer(
                                     new SyncBlockFilterPacket(this.maid.getId(), updated));
                         }
@@ -158,7 +172,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                 TaskFilterProfile p = currentProfile();
                 List<String> next = new ArrayList<>(p.getActiveEntries());
                 next.remove(entry);
-                localData = localData.withProfile(taskId(), p.withActiveEntries(next));
+                applyClientData(localData.withProfile(taskId(), p.withActiveEntries(next)));
                 syncAndRebuild();
             }).bounds(startX + 145, listY + i * 14, 16, 12).build());
         }
@@ -185,7 +199,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear_chest"),
                     btn -> {
-                        localData = localData.withLinkedChest(Optional.empty());
+                        applyClientData(localData.withLinkedChest(Optional.empty()));
                         syncAndRebuild();
                     }).bounds(startX + 116, footerY, 45, 14).build());
         }
@@ -236,7 +250,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
 
     private void addFromInput() {
         if (this.inputBox == null) return;
-        String text = this.inputBox.getValue().trim().toLowerCase();
+        String text = this.inputBox.getValue().trim().toLowerCase(Locale.ROOT);
         if (text.isEmpty()) return;
         if (!text.contains(":") && !text.startsWith("#")) {
             text = "minecraft:" + text;
@@ -245,7 +259,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         List<String> next = new ArrayList<>(profile.getActiveEntries());
         if (!next.contains(text)) {
             next.add(text);
-            localData = localData.withProfile(taskId(), profile.withActiveEntries(next));
+            applyClientData(localData.withProfile(taskId(), profile.withActiveEntries(next)));
             this.inputBox.setValue("");
             syncAndRebuild();
         }
@@ -262,7 +276,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         } else {
             preset = BlockFilterHelper.PRESET_MINER_ORES;
         }
-        localData = localData.withProfile(taskId(), currentProfile().withActiveEntries(preset));
+        applyClientData(localData.withProfile(taskId(), currentProfile().withActiveEntries(preset)));
         page = 0;
     }
 

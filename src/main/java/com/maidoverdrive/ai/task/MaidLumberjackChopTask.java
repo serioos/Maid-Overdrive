@@ -3,6 +3,7 @@ package com.maidoverdrive.ai.task;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
@@ -28,7 +29,7 @@ import java.util.List;
  * the matching sapling at the tree base via direct canSurvive + setBlock.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
-    private static final double REACH_DIST = 4.2;
+    public static final double REACH_DIST = 4.5D;
 
     public MaidLumberjackChopTask() {
         super(ImmutableMap.of(
@@ -39,7 +40,7 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         return maid.getBrain().getMemory(InitEntities.TARGET_POS.get())
-                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.position(), REACH_DIST))
+                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.getEyePosition(), REACH_DIST))
                 .orElse(false);
     }
 
@@ -48,19 +49,21 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
             BlockPos targetPos = tracker.currentBlockPosition().immutable();
             BlockState baseState = level.getBlockState(targetPos);
+            List<BlockPos> felledPositions = new ArrayList<>();
 
             if (BlockFilterHelper.matchesLogFilter(maid, baseState)
-                    && MaidToolHelper.equipBestTool(maid, MaidToolHelper::isAxe)) {
+                    && MaidToolHelper.equipBestToolForBlock(maid, baseState, MaidToolHelper::isAxe)) {
 
                 Block logBlock = baseState.getBlock();
                 TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
-                List<BlockPos> felledPositions = new ArrayList<>();
 
                 if (profile.isVeinMode()) {
                     List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
                     for (BlockPos logPos : treeLogs) {
-                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)) {
-                            if (!MaidToolHelper.equipBestTool(maid, MaidToolHelper::isAxe)) {
+                        BlockState currentState = level.getBlockState(logPos);
+                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)
+                                || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {
+                            if (!MaidToolHelper.equipBestToolForBlock(maid, currentState, MaidToolHelper::isAxe)) {
                                 break;
                             }
                         }
@@ -87,6 +90,10 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                         }
                     }
                 }
+            }
+
+            if (felledPositions.isEmpty() && !level.getBlockState(targetPos).isAir()) {
+                MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPos, gameTime);
             }
 
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());

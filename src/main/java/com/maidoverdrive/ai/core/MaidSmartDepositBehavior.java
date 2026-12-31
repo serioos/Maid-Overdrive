@@ -50,6 +50,9 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
         if (MaidChestHelper.getInventoryFullness(maid) < MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get()) {
             return false;
         }
+        if (!MaidChestHelper.hasDepositableItems(maid)) {
+            return false;
+        }
         int searchRadius = Math.max(8, (int) maid.getRestrictRadius());
         Optional<BlockPos> chest = MaidChestHelper.findLinkedOrNearestChest(level, maid, searchRadius);
         if (chest.isEmpty()) {
@@ -69,6 +72,7 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
         return targetChest != null
+                && MaidChestHelper.hasDepositableItems(maid)
                 && MaidChestHelper.getInventoryFullness(maid) >= MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get() * 0.5;
     }
 
@@ -76,13 +80,16 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetChest == null) return;
         if (targetChest.closerToCenterThan(maid.position(), 3.2)) {
-            MaidChestHelper.getItemHandler(level, targetChest).ifPresent(handler -> {
-                int moved = MaidChestHelper.depositGatheredItems(maid, handler);
-                if (moved > 0) {
-                    maid.swing(InteractionHand.MAIN_HAND);
-                    maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
-                }
-            });
+            int moved = MaidChestHelper.getItemHandler(level, targetChest)
+                    .map(handler -> MaidChestHelper.depositGatheredItems(maid, handler))
+                    .orElse(0);
+            if (moved > 0) {
+                maid.swing(InteractionHand.MAIN_HAND);
+                maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
+            } else {
+                // Chest is likely full; back off for 10 seconds so the maid resumes working instead of looping
+                checkCooldown = 200;
+            }
             targetChest = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         } else if (maid.getNavigation().isDone()) {
