@@ -29,11 +29,13 @@ import java.util.function.Predicate;
 
 /**
  * Automatically swaps the best usable tool into the maid's mainhand for her active gathering task,
- * retires tools before they shatter (configurable durability threshold), and walks to her linked
- * chest to restock a fresh replacement tool when she has no usable tool left in inventory.
+ * upgrades to better tools in her backpack periodically, retires tools before they shatter
+ * (configurable durability threshold), and walks to her linked chest to restock a fresh replacement
+ * tool when she has no usable tool left in inventory.
  */
 public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
     private int cooldown = 0;
+    private int upgradeCheckCooldown = 0;
     private BlockPos restockChestPos = null;
 
     public MaidSmartToolSwapBehavior() {
@@ -53,13 +55,27 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
         }
         Predicate<ItemStack> matcher = getRequiredToolMatcher(maid.getTask());
         if (matcher == null) {
+            MaidStatus current = MaidStatusTracker.getServerStatus(maid);
+            if (current == MaidStatus.TOOL_LOW || current == MaidStatus.NO_TOOL) {
+                MaidStatusTracker.clearStatus(maid);
+            }
             return false;
         }
 
         if (MaidToolHelper.isUsableTool(maid.getMainHandItem(), matcher)) {
-            if (MaidStatusTracker.getServerStatus(maid) == MaidStatus.TOOL_LOW
-                    || MaidStatusTracker.getServerStatus(maid) == MaidStatus.NO_TOOL) {
+            MaidStatus current = MaidStatusTracker.getServerStatus(maid);
+            if (current == MaidStatus.TOOL_LOW || current == MaidStatus.NO_TOOL) {
                 MaidStatusTracker.clearStatus(maid);
+            }
+            // Periodically upgrade to a higher-tier/better-enchanted tool from the maid's backpack
+            if (upgradeCheckCooldown > 0) {
+                upgradeCheckCooldown--;
+                return false;
+            }
+            upgradeCheckCooldown = 40;
+            if (MaidToolHelper.hasBetterToolInBackpack(maid, matcher, false)) {
+                this.restockChestPos = null;
+                return true;
             }
             return false;
         }

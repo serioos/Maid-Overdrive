@@ -2,17 +2,14 @@ package com.maidoverdrive;
 
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.gui.BlockFilterConfigContainer;
-import com.maidoverdrive.gui.ClientSetup;
 import com.maidoverdrive.item.MaidBindingWandItem;
 import com.maidoverdrive.network.OverdriveNetwork;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
-import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.extensions.IForgeMenuType;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
-import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
@@ -52,8 +49,6 @@ public class MaidOverdriveMod {
 
         modBus.addListener(this::commonSetup);
         modBus.addListener(this::addCreative);
-
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> modBus.addListener(ClientSetup::onClientSetup));
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

@@ -2,6 +2,7 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToBlockTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
@@ -41,6 +42,12 @@ public class MaidGardenerMoveTask extends MaidMoveToBlockTask {
 
     @Override
     protected boolean shouldMoveTo(ServerLevel level, EntityMaid maid, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return false;
+        }
+        if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, pos, level.getGameTime())) {
+            return false;
+        }
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof GrassBlock
                 || state.getBlock() instanceof TallGrassBlock

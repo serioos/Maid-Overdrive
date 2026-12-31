@@ -4,25 +4,29 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.common.ToolActions;
+import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
  * Smart tool selection, auto-swapping, chest tool restocking, harvest-tier checking,
- * durability protection, and direct-to-inventory block breaking.
+ * durability protection, and direct-to-inventory block breaking with Forge break events and XP.
  */
 public final class MaidToolHelper {
 
@@ -111,6 +115,22 @@ public final class MaidToolHelper {
     }
 
     /**
+     * Returns true if the maid's backpack holds a strictly higher-scoring usable tool than her current mainhand.
+     */
+    public static boolean hasBetterToolInBackpack(EntityMaid maid, Predicate<ItemStack> matcher, boolean preferLooting) {
+        ItemStack main = maid.getMainHandItem();
+        float currentScore = isUsableTool(main, matcher) ? scoreTool(main, preferLooting) : -1f;
+        IItemHandler inv = maid.getAvailableInv(false);
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack candidate = inv.getStackInSlot(i);
+            if (isUsableTool(candidate, matcher) && scoreTool(candidate, preferLooting) > currentScore) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Checks whether the maid currently holds or carries a usable tool matching toolMatcher
      * that meets the harvest tier required by the given BlockState.
      */
@@ -188,18 +208,16 @@ public final class MaidToolHelper {
     /**
      * Pulls the highest-scoring usable replacement tool matching toolMatcher from primaryChest
      * (or its overflow/adjacent chests) into the maid's mainhand, safely depositing her worn
-     * mainhand tool into the chest (or backpack) so enchanted tools are never lost!
+     * mainhand tool into the chest (or keeping non-tool items in her backpack).
      */
     public static boolean restockToolFromChest(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
                                                Predicate<ItemStack> toolMatcher, boolean preferLooting) {
-        BlockPos bestChestPos = null;
+        IItemHandler bestHandler = null;
         int bestSlot = -1;
         float bestScore = -1f;
 
-        for (BlockPos chestPos : MaidChestHelper.getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = MaidChestHelper.getItemHandler(level, chestPos);
-            if (handlerOpt.isEmpty()) continue;
-            IItemHandler chest = handlerOpt.get();
+        for (MaidChestHelper.ResolvedChest resolved : MaidChestHelper.getDepositChests(level, maid, primaryChest)) {
+            IItemHandler chest = resolved.handler();
             for (int i = 0; i < chest.getSlots(); i++) {
                 ItemStack candidate = chest.getStackInSlot(i);
                 if (!isUsableTool(candidate, toolMatcher)) continue;
@@ -207,21 +225,16 @@ public final class MaidToolHelper {
                 if (score > bestScore) {
                     bestScore = score;
                     bestSlot = i;
-                    bestChestPos = chestPos;
+                    bestHandler = chest;
                 }
             }
         }
 
-        if (bestChestPos == null || bestSlot < 0) {
+        if (bestHandler == null || bestSlot < 0) {
             return false;
         }
 
-        Optional<IItemHandler> bestHandlerOpt = MaidChestHelper.getItemHandler(level, bestChestPos);
-        if (bestHandlerOpt.isEmpty()) {
-            return false;
-        }
-        IItemHandler chest = bestHandlerOpt.get();
-        ItemStack fresh = chest.extractItem(bestSlot, 1, false);
+        ItemStack fresh = bestHandler.extractItem(bestSlot, 1, false);
         if (fresh.isEmpty()) {
             return false;
         }
@@ -229,10 +242,19 @@ public final class MaidToolHelper {
         ItemStack oldMain = maid.getMainHandItem().copy();
         maid.setItemInHand(InteractionHand.MAIN_HAND, fresh);
         if (!oldMain.isEmpty()) {
-            // Deposit worn/retired tool safely into the chest first, falling back to maid backpack
-            ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, primaryChest, oldMain);
-            if (!rem.isEmpty()) {
-                rem = MaidInventoryHelper.giveToMaid(maid, rem);
+            ItemStack rem;
+            if (toolMatcher.test(oldMain)) {
+                // Deposit worn/retired tool safely into the chest first, falling back to maid backpack
+                rem = MaidChestHelper.insertWithOverflow(level, maid, primaryChest, oldMain);
+                if (!rem.isEmpty()) {
+                    rem = MaidInventoryHelper.giveToMaid(maid, rem);
+                }
+            } else {
+                // Keep non-tool items (food, torches, blocks) in the maid's backpack first
+                rem = MaidInventoryHelper.giveToMaid(maid, oldMain);
+                if (!rem.isEmpty()) {
+                    rem = MaidChestHelper.insertWithOverflow(level, maid, primaryChest, rem);
+                }
             }
             if (!rem.isEmpty()) {
                 maid.spawnAtLocation(rem);
@@ -272,12 +294,18 @@ public final class MaidToolHelper {
     }
 
     /**
-     * Breaks a block with the maid's mainhand tool, respecting tool harvest tiers, Fortune/Silk Touch,
-     * durability protection, sound/particles, and inserting drops directly into the maid's inventory
-     * without spawning ground item entities.
+     * Breaks a block with the maid's mainhand tool, firing Forge's BlockEvent.BreakEvent,
+     * preserving fluid states for waterlogged blocks, awarding ore XP, respecting durability
+     * protection, and inserting drops directly into the maid's inventory.
      */
     public static boolean breakBlockWithTool(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        if (!maid.canDestroyBlock(pos)) {
+        BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
+        return breakBlockWithTool(level, maid, pos, linkedChest);
+    }
+
+    public static boolean breakBlockWithTool(ServerLevel level, EntityMaid maid, BlockPos pos,
+                                             @Nullable BlockPos linkedChest) {
+        if (!level.isLoaded(pos) || !maid.canDestroyBlock(pos)) {
             return false;
         }
         BlockState state = level.getBlockState(pos);
@@ -285,16 +313,23 @@ public final class MaidToolHelper {
             return false;
         }
         ItemStack tool = maid.getMainHandItem();
-        if (!canToolHarvest(tool, state)) {
+        if (isLowDurability(tool) || !canToolHarvest(tool, state)) {
+            return false;
+        }
+
+        // Fire Forge BlockEvent.BreakEvent so claim/protection mods and break listeners work properly
+        ServerPlayer actor = resolveBreakActor(level, maid);
+        int exp = ForgeHooks.onBlockBreakEvent(level, GameType.SURVIVAL, actor, pos);
+        if (exp == -1) {
             return false;
         }
 
         BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
         List<ItemStack> drops = Block.getDrops(state, level, pos, blockEntity, maid, tool);
-        boolean removed = level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        BlockState replacement = state.getFluidState().createLegacyBlock();
+        boolean removed = level.setBlock(pos, replacement, Block.UPDATE_ALL);
         if (removed) {
             level.levelEvent(2001, pos, Block.getId(state));
-            BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
             for (ItemStack drop : drops) {
                 if (drop.isEmpty()) {
                     continue;
@@ -303,6 +338,9 @@ public final class MaidToolHelper {
                 if (!remainder.isEmpty()) {
                     Block.popResource(level, pos, remainder);
                 }
+            }
+            if (exp > 0) {
+                state.getBlock().popExperience(level, pos, exp);
             }
             maid.swing(InteractionHand.MAIN_HAND);
             if (tool.isDamageableItem()) {
@@ -313,6 +351,14 @@ public final class MaidToolHelper {
             }
         }
         return removed;
+    }
+
+    private static ServerPlayer resolveBreakActor(ServerLevel level, EntityMaid maid) {
+        LivingEntity owner = maid.getOwner();
+        if (owner instanceof ServerPlayer ownerPlayer && ownerPlayer.level() == level) {
+            return ownerPlayer;
+        }
+        return FakePlayerFactory.getMinecraft(level);
     }
 
     private MaidToolHelper() {}

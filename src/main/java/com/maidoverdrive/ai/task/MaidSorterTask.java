@@ -21,6 +21,9 @@ import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -37,6 +40,8 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
     private enum Phase {
         FETCH_INPUT, DELIVER_OUTPUT
     }
+
+    private record ResolvedOutput(SorterOutputEntry entry, List<ItemStack> existingSamples) {}
 
     private Phase phase = null;
     private BlockPos inputChestPos = null;
@@ -76,12 +81,45 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
             return false;
         }
 
+        // Pre-resolve valid output chests once per scan, skipping self or double-chest partner of input
+        List<ResolvedOutput> explicitOutputs = new ArrayList<>();
+        List<ResolvedOutput> autoMatchOutputs = new ArrayList<>();
+        for (SorterOutputEntry entry : outputs) {
+            if (isSameChestOrDoublePartner(level, inPos, entry.pos())) {
+                continue;
+            }
+            Optional<IItemHandler> handlerOpt = MaidChestHelper.getItemHandler(level, entry.pos());
+            if (handlerOpt.isEmpty()) {
+                continue;
+            }
+            if (!entry.filter().isBlank()) {
+                explicitOutputs.add(new ResolvedOutput(entry, List.of()));
+            } else {
+                IItemHandler h = handlerOpt.get();
+                List<ItemStack> samples = new ArrayList<>();
+                for (int s = 0; s < h.getSlots(); s++) {
+                    ItemStack existing = h.getStackInSlot(s);
+                    if (!existing.isEmpty()) {
+                        samples.add(existing);
+                    }
+                }
+                if (!samples.isEmpty()) {
+                    autoMatchOutputs.add(new ResolvedOutput(entry, samples));
+                }
+            }
+        }
+
+        if (explicitOutputs.isEmpty() && autoMatchOutputs.isEmpty()) {
+            MaidStatusTracker.clearStatus(maid);
+            return false;
+        }
+
         // Find the first output chest that matches at least one item currently in inputChest and has room
         IItemHandler inHandler = inHandlerOpt.get();
         for (int i = 0; i < inHandler.getSlots(); i++) {
             ItemStack stack = inHandler.getStackInSlot(i);
             if (stack.isEmpty()) continue;
-            BlockPos matchedOutput = findMatchingOutputChest(level, maid, stack, outputs);
+            BlockPos matchedOutput = findMatchingOutputChest(level, maid, stack, explicitOutputs, autoMatchOutputs);
             if (matchedOutput != null) {
                 this.inputChestPos = inPos;
                 this.outputChestPos = matchedOutput;
@@ -104,7 +142,8 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return phase != null && inputChestPos != null && outputChestPos != null;
+        return phase != null && inputChestPos != null && outputChestPos != null
+                && level.isLoaded(inputChestPos) && level.isLoaded(outputChestPos);
     }
 
     @Override
@@ -165,7 +204,7 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
                 break;
             }
         }
-        if (targetEntry == null) return;
+        if (targetEntry == null || isSameChestOrDoublePartner(level, inputChestPos, targetEntry.pos())) return;
 
         int maxStacks = MaidOverdriveConfig.SORTER_STACKS_PER_TRIP.get();
         for (int i = 0; i < inHandler.getSlots() && carrying.size() < maxStacks; i++) {
@@ -231,22 +270,39 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
         carrying.clear();
     }
 
-    private BlockPos findMatchingOutputChest(ServerLevel level, EntityMaid maid, ItemStack stack,
-                                             List<SorterOutputEntry> outputs) {
-        // Pass 1: Explicit filter rules (item / @mod / #tag) take priority
-        for (SorterOutputEntry entry : outputs) {
-            if (entry.filter().isBlank()) continue;
-            if (matchesExplicitFilter(stack, entry.filter())
-                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, entry.pos(), stack)) {
-                return entry.pos();
+    private static boolean isSameChestOrDoublePartner(ServerLevel level, BlockPos a, BlockPos b) {
+        if (a.equals(b)) return true;
+        if (!level.isLoaded(a)) return false;
+        BlockState state = level.getBlockState(a);
+        if (state.getBlock() instanceof ChestBlock && state.hasProperty(ChestBlock.TYPE)) {
+            ChestType type = state.getValue(ChestBlock.TYPE);
+            if (type != ChestType.SINGLE) {
+                BlockPos partner = a.relative(ChestBlock.getConnectedDirection(state));
+                return partner.equals(b);
             }
         }
-        // Pass 2: Auto-Match chests (empty filter) matching items already inside that chest
-        for (SorterOutputEntry entry : outputs) {
-            if (!entry.filter().isBlank()) continue;
-            if (matchesExistingChestContents(level, stack, entry.pos())
-                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, entry.pos(), stack)) {
-                return entry.pos();
+        return false;
+    }
+
+    private BlockPos findMatchingOutputChest(ServerLevel level, EntityMaid maid, ItemStack stack,
+                                             List<ResolvedOutput> explicitOutputs,
+                                             List<ResolvedOutput> autoMatchOutputs) {
+        // Pass 1: Explicit filter rules (item / @mod / #tag) take priority
+        for (ResolvedOutput out : explicitOutputs) {
+            if (matchesExplicitFilter(stack, out.entry().filter())
+                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, out.entry().pos(), stack)) {
+                return out.entry().pos();
+            }
+        }
+        // Pass 2: Auto-Match chests (empty filter) matching items already inside that chest (exact item + NBT)
+        for (ResolvedOutput out : autoMatchOutputs) {
+            for (ItemStack sample : out.existingSamples()) {
+                if (ItemStack.isSameItemSameTags(sample, stack)) {
+                    if (MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, out.entry().pos(), stack)) {
+                        return out.entry().pos();
+                    }
+                    break;
+                }
             }
         }
         return null;
@@ -294,7 +350,7 @@ public class MaidSorterTask extends Behavior<EntityMaid> {
         IItemHandler h = handlerOpt.get();
         for (int i = 0; i < h.getSlots(); i++) {
             ItemStack existing = h.getStackInSlot(i);
-            if (!existing.isEmpty() && existing.is(stack.getItem())) {
+            if (!existing.isEmpty() && ItemStack.isSameItemSameTags(existing, stack)) {
                 return true;
             }
         }

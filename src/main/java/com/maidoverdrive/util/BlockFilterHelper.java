@@ -9,11 +9,9 @@ import com.maidoverdrive.task.TaskLumberjack;
 import com.maidoverdrive.task.TaskMiner;
 import com.maidoverdrive.task.TaskShoveler;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -22,18 +20,24 @@ import net.minecraftforge.common.Tags;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Evaluates whether a BlockState passes the maid's active task's TaskFilterProfile,
- * manages mode-aware Whitelist/Blacklist presets, and resolves per-maid Home Mode work radius.
+ * manages cached mode-aware Whitelist/Blacklist presets, and resolves per-maid Home Mode work radius.
  */
 public final class BlockFilterHelper {
     public static final int[] WORK_RADIUS_STEPS = {0, 4, 8, 12, 16, 20, 24, 32, 40, 48};
+
+    private static volatile List<String> cachedMinerWhitelistPreset;
+    private static volatile List<String> cachedLumberjackWhitelistPreset;
+    private static final Map<Block, Boolean> LOG_LIKE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Block, Boolean> ORE_LIKE_CACHE = new ConcurrentHashMap<>();
 
     // --- Miner Presets ---
     public static final List<String> PRESET_MINER_WHITELIST_VANILLA = List.of(
@@ -141,7 +145,6 @@ public final class BlockFilterHelper {
 
     // Backwards-compatible aliases
     public static final List<String> PRESET_LUMBERJACK = PRESET_LUMBERJACK_WHITELIST_VANILLA;
-    public static final List<String> PRESET_MINER_ORES = List.of("#forge:ores");
     public static final List<String> PRESET_MINER_VALUABLE = PRESET_MINER_WHITELIST_VANILLA;
     public static final List<String> PRESET_SHOVELER = PRESET_SHOVELER_WHITELIST;
 
@@ -177,7 +180,6 @@ public final class BlockFilterHelper {
      * (in Home Mode), otherwise Touhou Little Maid's default search/restrict radius.
      */
     public static int getEffectiveWorkRadius(EntityMaid maid) {
-        syncHomeRadius(maid);
         int custom = getFilterData(maid).getWorkRadius();
         if (custom > 0 && maid.isHomeModeEnable()) {
             return custom;
@@ -220,6 +222,10 @@ public final class BlockFilterHelper {
     }
 
     public static List<String> buildMinerWhitelistPreset() {
+        List<String> cached = cachedMinerWhitelistPreset;
+        if (cached != null) {
+            return new ArrayList<>(cached);
+        }
         Set<String> result = new LinkedHashSet<>(PRESET_MINER_WHITELIST_VANILLA);
         List<String> moddedOres = new ArrayList<>();
         for (Map.Entry<ResourceKey<Block>, Block> entry : ForgeRegistries.BLOCKS.getEntries()) {
@@ -236,10 +242,16 @@ public final class BlockFilterHelper {
         }
         moddedOres.sort(String::compareToIgnoreCase);
         result.addAll(moddedOres);
-        return new ArrayList<>(result);
+        List<String> built = Collections.unmodifiableList(new ArrayList<>(result));
+        cachedMinerWhitelistPreset = built;
+        return new ArrayList<>(built);
     }
 
     public static List<String> buildLumberjackWhitelistPreset() {
+        List<String> cached = cachedLumberjackWhitelistPreset;
+        if (cached != null) {
+            return new ArrayList<>(cached);
+        }
         Set<String> result = new LinkedHashSet<>(PRESET_LUMBERJACK_WHITELIST_VANILLA);
         List<String> moddedLogs = new ArrayList<>();
         for (Map.Entry<ResourceKey<Block>, Block> entry : ForgeRegistries.BLOCKS.getEntries()) {
@@ -261,7 +273,9 @@ public final class BlockFilterHelper {
         }
         moddedLogs.sort(String::compareToIgnoreCase);
         result.addAll(moddedLogs);
-        return new ArrayList<>(result);
+        List<String> built = Collections.unmodifiableList(new ArrayList<>(result));
+        cachedLumberjackWhitelistPreset = built;
+        return new ArrayList<>(built);
     }
 
     public static String getTaskId(EntityMaid maid) {
@@ -288,14 +302,16 @@ public final class BlockFilterHelper {
             return true;
         }
         Block block = state.getBlock();
-        if (block == Blocks.STONE || block == Blocks.DIRT || block == Blocks.GRASS_BLOCK
-                || block == Blocks.DEEPSLATE || block == Blocks.WATER || block == Blocks.LAVA) {
-            return false;
-        }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
-        if (key == null) return false;
-        String path = key.getPath();
-        return path.endsWith("_log") || path.endsWith("_stem") || path.endsWith("_trunk") || path.endsWith("_wood");
+        return LOG_LIKE_CACHE.computeIfAbsent(block, b -> {
+            if (b == Blocks.STONE || b == Blocks.DIRT || b == Blocks.GRASS_BLOCK
+                    || b == Blocks.DEEPSLATE || b == Blocks.WATER || b == Blocks.LAVA) {
+                return false;
+            }
+            ResourceLocation key = ForgeRegistries.BLOCKS.getKey(b);
+            if (key == null) return false;
+            String path = key.getPath();
+            return path.endsWith("_log") || path.endsWith("_stem") || path.endsWith("_trunk") || path.endsWith("_wood");
+        });
     }
 
     public static boolean matchesLogFilter(EntityMaid maid, BlockState state) {
@@ -322,20 +338,22 @@ public final class BlockFilterHelper {
             return true;
         }
         Block block = state.getBlock();
-        if (block == Blocks.ANCIENT_DEBRIS) {
-            return true;
-        }
-        if (block == Blocks.STONE || block == Blocks.DEEPSLATE || block == Blocks.DIRT
-                || block == Blocks.GRASS_BLOCK || block == Blocks.COBBLESTONE || block == Blocks.TUFF
-                || block == Blocks.GRANITE || block == Blocks.DIORITE || block == Blocks.ANDESITE
-                || block == Blocks.GRAVEL || block == Blocks.SAND || block == Blocks.NETHERRACK
-                || block == Blocks.WATER || block == Blocks.LAVA) {
-            return false;
-        }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
-        if (key == null) return false;
-        String path = key.getPath();
-        return path.endsWith("_ore") || path.contains("_ore_") || path.equals("ancient_debris");
+        return ORE_LIKE_CACHE.computeIfAbsent(block, b -> {
+            if (b == Blocks.ANCIENT_DEBRIS) {
+                return true;
+            }
+            if (b == Blocks.STONE || b == Blocks.DEEPSLATE || b == Blocks.DIRT
+                    || b == Blocks.GRASS_BLOCK || b == Blocks.COBBLESTONE || b == Blocks.TUFF
+                    || b == Blocks.GRANITE || b == Blocks.DIORITE || b == Blocks.ANDESITE
+                    || b == Blocks.GRAVEL || b == Blocks.SAND || b == Blocks.NETHERRACK
+                    || b == Blocks.WATER || b == Blocks.LAVA) {
+                return false;
+            }
+            ResourceLocation key = ForgeRegistries.BLOCKS.getKey(b);
+            if (key == null) return false;
+            String path = key.getPath();
+            return path.endsWith("_ore") || path.contains("_ore_") || path.equals("ancient_debris");
+        });
     }
 
     public static boolean matchesMinerFilter(EntityMaid maid, BlockState state) {
@@ -343,7 +361,7 @@ public final class BlockFilterHelper {
     }
 
     public static boolean matchesMinerFilter(TaskFilterProfile profile, BlockState state) {
-        if (state.isAir() || state.getBlock().defaultDestroyTime() < 0) {
+        if (state.isAir() || state.getBlock().defaultDestroyTime() < 0 || state.hasBlockEntity()) {
             return false;
         }
         List<String> entries = profile.getActiveEntries();
@@ -354,10 +372,6 @@ public final class BlockFilterHelper {
         if (profile.isWhitelist()) {
             return listed;
         }
-        // In Blacklist mode, protect functional BlockEntities (chests, furnaces, spawners, etc.)
-        if (state.hasBlockEntity()) {
-            return false;
-        }
         return (state.is(BlockTags.MINEABLE_WITH_PICKAXE) || isOreLikeBlock(state)) && !listed;
     }
 
@@ -366,14 +380,11 @@ public final class BlockFilterHelper {
     }
 
     public static boolean matchesShovelFilter(TaskFilterProfile profile, BlockState state) {
-        if (state.isAir() || !state.is(BlockTags.MINEABLE_WITH_SHOVEL)) {
+        if (state.isAir() || state.hasBlockEntity() || !state.is(BlockTags.MINEABLE_WITH_SHOVEL)) {
             return false;
         }
         List<String> entries = profile.getActiveEntries();
         if (entries.isEmpty()) {
-            if (state.hasBlockEntity()) {
-                return false;
-            }
             return state.is(BlockTags.SAND)
                     || state.is(Tags.Blocks.GRAVEL)
                     || state.is(BlockTags.DIRT)
@@ -385,37 +396,7 @@ public final class BlockFilterHelper {
         if (profile.isWhitelist()) {
             return listed;
         }
-        // In Blacklist mode, protect BlockEntities such as suspicious sand/gravel
-        if (state.hasBlockEntity()) {
-            return false;
-        }
         return !listed;
-    }
-
-    public static boolean matchesAnyEntry(BlockState state, List<String> entries) {
-        ResourceLocation blockKey = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        String blockId = blockKey != null ? blockKey.toString() : "";
-
-        for (String raw : entries) {
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            String entry = raw.trim().toLowerCase(Locale.ROOT);
-            if (entry.startsWith("#")) {
-                ResourceLocation tagLoc = ResourceLocation.tryParse(entry.substring(1));
-                if (tagLoc != null) {
-                    TagKey<Block> tagKey = TagKey.create(Registries.BLOCK, tagLoc);
-                    if (state.is(tagKey)) {
-                        return true;
-                    }
-                }
-            } else {
-                if (entry.equals(blockId)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private BlockFilterHelper() {}

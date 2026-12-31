@@ -30,6 +30,8 @@ import java.util.function.Predicate;
  */
 public final class MaidChestHelper {
 
+    public record ResolvedChest(BlockPos pos, IItemHandler handler) {}
+
     public static boolean isStorageContainer(BlockEntity be) {
         if (be == null || be.isRemoved()) {
             return false;
@@ -52,6 +54,7 @@ public final class MaidChestHelper {
         }
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
         BlockPos maidPos = maid.blockPosition();
+        int verticalRange = MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get();
         BlockPos best = null;
         double bestDist = Double.MAX_VALUE;
 
@@ -69,7 +72,7 @@ public final class MaidChestHelper {
                     BlockPos pos = be.getBlockPos();
                     if (Math.abs(pos.getX() - center.getX()) > radius
                             || Math.abs(pos.getZ() - center.getZ()) > radius
-                            || Math.abs(pos.getY() - center.getY()) > 4) {
+                            || Math.abs(pos.getY() - center.getY()) > verticalRange) {
                         continue;
                     }
                     double d = pos.distSqr(maidPos);
@@ -99,7 +102,7 @@ public final class MaidChestHelper {
      * treat the partner half as a separate adjacent chest.
      */
     public static Optional<BlockPos> getDoubleChestPartner(ServerLevel level, BlockPos pos) {
-        if (!level.isLoaded(pos)) {
+        if (pos == null || !level.isLoaded(pos)) {
             return Optional.empty();
         }
         BlockState state = level.getBlockState(pos);
@@ -128,7 +131,7 @@ public final class MaidChestHelper {
         Optional<BlockPos> partner = getDoubleChestPartner(level, primaryPos);
         partner.ifPresent(p -> excluded.add(p.immutable()));
 
-        List<BlockPos> origins = new ArrayList<>();
+        List<BlockPos> origins = new ArrayList<>(2);
         origins.add(primaryPos);
         partner.ifPresent(origins::add);
 
@@ -144,7 +147,6 @@ public final class MaidChestHelper {
                     BlockPos imm = neighbor.immutable();
                     result.add(imm);
                     seen.add(imm);
-                    // Avoid adding both halves of an adjacent double chest twice
                     getDoubleChestPartner(level, imm).ifPresent(p -> seen.add(p.immutable()));
                 }
             }
@@ -162,37 +164,57 @@ public final class MaidChestHelper {
     }
 
     /**
-     * Resolves the ordered list of deposit chest positions for a maid:
-     * 1. Primary chest
-     * 2. Linked secondary overflow chest (if configured)
-     * 3. Adjacent chests touching primary chest (if multi-chest overflow is enabled)
+     * Resolves the ordered list of deposit chests (pos + IItemHandler) once to avoid duplicate capability lookups.
      */
-    public static List<BlockPos> getDepositChestPositions(ServerLevel level, EntityMaid maid, BlockPos primaryPos) {
-        List<BlockPos> positions = new ArrayList<>();
+    public static List<ResolvedChest> getDepositChests(ServerLevel level, EntityMaid maid, BlockPos primaryPos) {
+        List<ResolvedChest> result = new ArrayList<>(4);
         Set<BlockPos> seen = new HashSet<>();
-        if (primaryPos != null && level.isLoaded(primaryPos) && getItemHandler(level, primaryPos).isPresent()) {
-            positions.add(primaryPos.immutable());
-            seen.add(primaryPos.immutable());
-            getDoubleChestPartner(level, primaryPos).ifPresent(p -> seen.add(p.immutable()));
+        if (primaryPos != null && level.isLoaded(primaryPos)) {
+            Optional<IItemHandler> h = getItemHandler(level, primaryPos);
+            if (h.isPresent()) {
+                BlockPos imm = primaryPos.immutable();
+                result.add(new ResolvedChest(imm, h.get()));
+                seen.add(imm);
+                getDoubleChestPartner(level, imm).ifPresent(p -> seen.add(p.immutable()));
+            }
         }
 
         BlockFilterData data = BlockFilterHelper.getFilterData(maid);
         boolean overflowGlobal = MaidOverdriveConfig.ENABLE_MULTI_CHEST_OVERFLOW.get();
         if (overflowGlobal && data.getOverflowChest().isPresent()) {
             BlockPos ov = data.getOverflowChest().get();
-            if (!seen.contains(ov) && level.isLoaded(ov) && getItemHandler(level, ov).isPresent()) {
-                positions.add(ov.immutable());
-                seen.add(ov.immutable());
-                getDoubleChestPartner(level, ov).ifPresent(p -> seen.add(p.immutable()));
+            if (!seen.contains(ov) && level.isLoaded(ov)) {
+                Optional<IItemHandler> h = getItemHandler(level, ov);
+                if (h.isPresent()) {
+                    BlockPos imm = ov.immutable();
+                    result.add(new ResolvedChest(imm, h.get()));
+                    seen.add(imm);
+                    getDoubleChestPartner(level, imm).ifPresent(p -> seen.add(p.immutable()));
+                }
             }
         }
         if (overflowGlobal && data.isUseAdjacentOverflow() && primaryPos != null) {
             for (BlockPos adj : findAdjacentChests(level, primaryPos)) {
                 if (!seen.contains(adj)) {
-                    positions.add(adj);
-                    seen.add(adj);
+                    Optional<IItemHandler> h = getItemHandler(level, adj);
+                    if (h.isPresent()) {
+                        result.add(new ResolvedChest(adj, h.get()));
+                        seen.add(adj);
+                    }
                 }
             }
+        }
+        return result;
+    }
+
+    /**
+     * Resolves the ordered list of deposit chest positions for a maid.
+     */
+    public static List<BlockPos> getDepositChestPositions(ServerLevel level, EntityMaid maid, BlockPos primaryPos) {
+        List<ResolvedChest> resolved = getDepositChests(level, maid, primaryPos);
+        List<BlockPos> positions = new ArrayList<>(resolved.size());
+        for (ResolvedChest rc : resolved) {
+            positions.add(rc.pos());
         }
         return positions;
     }
@@ -206,10 +228,8 @@ public final class MaidChestHelper {
             return ItemStack.EMPTY;
         }
         ItemStack remaining = stack.copy();
-        for (BlockPos pos : getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = getItemHandler(level, pos);
-            if (handlerOpt.isEmpty()) continue;
-            remaining = ItemHandlerHelper.insertItemStacked(handlerOpt.get(), remaining, false);
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+            remaining = ItemHandlerHelper.insertItemStacked(rc.handler(), remaining, false);
             if (remaining.isEmpty()) {
                 return ItemStack.EMPTY;
             }
@@ -222,10 +242,8 @@ public final class MaidChestHelper {
      */
     public static boolean canInsertAtLeastOneWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest, ItemStack stack) {
         if (stack.isEmpty()) return false;
-        for (BlockPos pos : getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = getItemHandler(level, pos);
-            if (handlerOpt.isEmpty()) continue;
-            ItemStack remainder = ItemHandlerHelper.insertItemStacked(handlerOpt.get(), stack.copy(), true);
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+            ItemStack remainder = ItemHandlerHelper.insertItemStacked(rc.handler(), stack.copy(), true);
             if (remainder.getCount() < stack.getCount()) {
                 return true;
             }
@@ -277,23 +295,11 @@ public final class MaidChestHelper {
     public static boolean hasDepositableItems(EntityMaid maid) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
         Set<Item> reservedSaplings = new HashSet<>();
-        boolean reservedBoneMeal = false;
+        boolean[] reservedBoneMeal = {false};
         for (int i = 0; i < maidInv.getSlots(); i++) {
-            ItemStack stack = maidInv.getStackInSlot(i);
-            if (stack.isEmpty() || shouldAlwaysKeepInMaid(stack)) {
-                continue;
+            if (isSlotDepositable(maidInv.getStackInSlot(i), reservedSaplings, reservedBoneMeal)) {
+                return true;
             }
-            if (stack.is(ItemTags.SAPLINGS)) {
-                if (reservedSaplings.add(stack.getItem())) {
-                    continue;
-                }
-            } else if (stack.getItem() == Items.BONE_MEAL) {
-                if (!reservedBoneMeal) {
-                    reservedBoneMeal = true;
-                    continue;
-                }
-            }
-            return true;
         }
         return false;
     }
@@ -305,22 +311,12 @@ public final class MaidChestHelper {
     public static int depositGatheredItems(EntityMaid maid, IItemHandler chest) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
         Set<Item> reservedSaplings = new HashSet<>();
-        boolean reservedBoneMeal = false;
+        boolean[] reservedBoneMeal = {false};
         int movedStacks = 0;
         for (int i = 0; i < maidInv.getSlots(); i++) {
             ItemStack stack = maidInv.getStackInSlot(i);
-            if (stack.isEmpty() || shouldAlwaysKeepInMaid(stack)) {
+            if (!isSlotDepositable(stack, reservedSaplings, reservedBoneMeal)) {
                 continue;
-            }
-            if (stack.is(ItemTags.SAPLINGS)) {
-                if (reservedSaplings.add(stack.getItem())) {
-                    continue;
-                }
-            } else if (stack.getItem() == Items.BONE_MEAL) {
-                if (!reservedBoneMeal) {
-                    reservedBoneMeal = true;
-                    continue;
-                }
             }
             ItemStack extracted = maidInv.extractItem(i, stack.getCount(), true);
             if (extracted.isEmpty()) continue;
@@ -335,16 +331,31 @@ public final class MaidChestHelper {
         return movedStacks;
     }
 
+    private static boolean isSlotDepositable(ItemStack stack, Set<Item> reservedSaplings, boolean[] reservedBoneMeal) {
+        if (stack.isEmpty() || shouldAlwaysKeepInMaid(stack)) {
+            return false;
+        }
+        if (stack.is(ItemTags.SAPLINGS)) {
+            if (reservedSaplings.add(stack.getItem())) {
+                return false;
+            }
+        } else if (stack.getItem() == Items.BONE_MEAL) {
+            if (!reservedBoneMeal[0]) {
+                reservedBoneMeal[0] = true;
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Deposits gathered items into primaryChest, automatically spilling into overflow/adjacent chests
      * if primaryChest fills up.
      */
     public static int depositGatheredItemsWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest) {
         int totalMoved = 0;
-        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
-            if (handlerOpt.isEmpty()) continue;
-            totalMoved += depositGatheredItems(maid, handlerOpt.get());
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+            totalMoved += depositGatheredItems(maid, rc.handler());
             if (!hasDepositableItems(maid)) {
                 break;
             }
@@ -386,10 +397,8 @@ public final class MaidChestHelper {
      */
     public static ItemStack extractMatchingWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
                                                         Predicate<ItemStack> predicate, int maxCount) {
-        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
-            if (handlerOpt.isEmpty()) continue;
-            ItemStack found = extractMatching(handlerOpt.get(), predicate, maxCount);
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+            ItemStack found = extractMatching(rc.handler(), predicate, maxCount);
             if (!found.isEmpty()) {
                 return found;
             }
@@ -402,10 +411,8 @@ public final class MaidChestHelper {
      */
     public static boolean containsMatchingWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
                                                        Predicate<ItemStack> predicate) {
-        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
-            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
-            if (handlerOpt.isEmpty()) continue;
-            IItemHandler h = handlerOpt.get();
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+            IItemHandler h = rc.handler();
             for (int i = 0; i < h.getSlots(); i++) {
                 ItemStack s = h.getStackInSlot(i);
                 if (!s.isEmpty() && predicate.test(s)) {

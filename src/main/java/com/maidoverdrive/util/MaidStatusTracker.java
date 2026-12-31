@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.network.PacketDistributor;
 
+import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * via throttled actionbar hints.
  */
 public final class MaidStatusTracker {
+    private static final int MAX_CACHE_ENTRIES = 1024;
     private static final Map<UUID, MaidStatus> SERVER_STATUS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_HINT_TIME = new ConcurrentHashMap<>();
     private static final Map<Integer, MaidStatus> CLIENT_STATUS = new ConcurrentHashMap<>();
@@ -27,9 +29,11 @@ public final class MaidStatusTracker {
         if (maid == null || maid.level().isClientSide) {
             return;
         }
-        if (SERVER_STATUS.size() > 512) {
-            SERVER_STATUS.clear();
-            LAST_HINT_TIME.clear();
+        if (SERVER_STATUS.size() > MAX_CACHE_ENTRIES) {
+            evictQuarter(SERVER_STATUS);
+        }
+        if (LAST_HINT_TIME.size() > MAX_CACHE_ENTRIES) {
+            evictQuarter(LAST_HINT_TIME);
         }
         MaidStatus prev = SERVER_STATUS.getOrDefault(maid.getUUID(), MaidStatus.NONE);
         if (prev != status) {
@@ -68,9 +72,19 @@ public final class MaidStatusTracker {
         return SERVER_STATUS.getOrDefault(maid.getUUID(), MaidStatus.NONE);
     }
 
+    public static void removeMaid(UUID maidId) {
+        SERVER_STATUS.remove(maidId);
+        LAST_HINT_TIME.remove(maidId);
+    }
+
+    public static void clearServerCaches() {
+        SERVER_STATUS.clear();
+        LAST_HINT_TIME.clear();
+    }
+
     public static void setClientStatus(int entityId, MaidStatus status) {
-        if (CLIENT_STATUS.size() > 512) {
-            CLIENT_STATUS.clear();
+        if (CLIENT_STATUS.size() > MAX_CACHE_ENTRIES) {
+            evictQuarter(CLIENT_STATUS);
         }
         if (status == null || status == MaidStatus.NONE) {
             CLIENT_STATUS.remove(entityId);
@@ -85,6 +99,15 @@ public final class MaidStatusTracker {
 
     public static void clearClientCache() {
         CLIENT_STATUS.clear();
+    }
+
+    private static <K, V> void evictQuarter(Map<K, V> map) {
+        int toRemove = Math.max(1, map.size() / 4);
+        Iterator<K> it = map.keySet().iterator();
+        while (it.hasNext() && toRemove-- > 0) {
+            it.next();
+            it.remove();
+        }
     }
 
     private MaidStatusTracker() {}

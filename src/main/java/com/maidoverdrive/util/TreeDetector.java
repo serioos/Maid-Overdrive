@@ -21,6 +21,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Verifies whether a log block belongs to a natural vanilla or modded tree
@@ -29,6 +30,8 @@ import java.util.*;
  */
 public final class TreeDetector {
     private static final int MAX_CANOPY_CHECKS = 400;
+    private static final String[] WOOD_SUFFIXES = {"_log", "_stem", "_wood", "_trunk"};
+    private static final Map<Block, Boolean> CANOPY_NAME_CACHE = new ConcurrentHashMap<>();
 
     /**
      * Checks if pos belongs to a natural vanilla or modded tree (works even if the
@@ -48,6 +51,9 @@ public final class TreeDetector {
             return false;
         }
         BlockPos origin = pos.immutable();
+        if (!level.isLoaded(origin)) {
+            return false;
+        }
         BlockState state = level.getBlockState(origin);
         if (!BlockFilterHelper.matchesLogFilter(profile, state)) {
             return false;
@@ -68,6 +74,9 @@ public final class TreeDetector {
                                                  BlockPos startPos, Block startBlock,
                                                  @Nullable Set<BlockPos> rejectedLogsOut) {
         BlockPos origin = startPos.immutable();
+        if (!level.isLoaded(origin)) {
+            return Collections.emptyList();
+        }
         int maxLogs = MaidOverdriveConfig.MAX_TREE_LOGS.get();
         Set<BlockPos> visitedLogs = new HashSet<>(32);
         Set<BlockPos> seenStructureBlocks = new HashSet<>(8);
@@ -94,7 +103,7 @@ public final class TreeDetector {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
                         cursor.set(cx + dx, cy + dy, cz + dz);
-                        if (visitedLogs.contains(cursor)) continue;
+                        if (visitedLogs.contains(cursor) || !level.isLoaded(cursor)) continue;
 
                         BlockState nextState = level.getBlockState(cursor);
                         if (nextState.isAir()) continue;
@@ -133,7 +142,7 @@ public final class TreeDetector {
                             for (int dz = -3; dz <= 3; dz++) {
                                 if (++checked > MAX_CANOPY_CHECKS) break outer;
                                 cursor.set(lx + dx, ly + dy, lz + dz);
-                                if (seenLeaves.contains(cursor)) continue;
+                                if (seenLeaves.contains(cursor) || !level.isLoaded(cursor)) continue;
                                 BlockState s = level.getBlockState(cursor);
                                 if (isNaturalCanopy(s)) {
                                     seenLeaves.add(cursor.immutable());
@@ -179,16 +188,18 @@ public final class TreeDetector {
                 || state.is(Blocks.MANGROVE_ROOTS)) {
             return true;
         }
-        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
-        if (key != null) {
+        boolean matchedByName = CANOPY_NAME_CACHE.computeIfAbsent(state.getBlock(), block -> {
+            ResourceLocation key = ForgeRegistries.BLOCKS.getKey(block);
+            if (key == null) return false;
             String path = key.getPath();
-            if (path.contains("leaves") || path.contains("foliage") || path.contains("frond")
-                    || path.contains("wart_block") || path.contains("canopy")) {
-                if (state.hasProperty(LeavesBlock.PERSISTENT)) {
-                    return !state.getValue(LeavesBlock.PERSISTENT);
-                }
-                return true;
+            return path.contains("leaves") || path.contains("foliage") || path.contains("frond")
+                    || path.contains("wart_block") || path.contains("canopy");
+        });
+        if (matchedByName) {
+            if (state.hasProperty(LeavesBlock.PERSISTENT)) {
+                return !state.getValue(LeavesBlock.PERSISTENT);
             }
+            return true;
         }
         return false;
     }
@@ -199,12 +210,11 @@ public final class TreeDetector {
                 || state.is(BlockTags.WOODEN_STAIRS)
                 || state.is(BlockTags.WOODEN_DOORS)
                 || state.is(BlockTags.WOODEN_TRAPDOORS)
-                || state.is(BlockTags.FENCES)
-                || state.is(BlockTags.WALLS)
+                || state.is(BlockTags.STONE_BRICKS)
+                || state.is(Blocks.COBBLESTONE)
+                || state.is(Blocks.BRICKS)
                 || state.is(Blocks.GLASS)
                 || state.is(Blocks.GLASS_PANE)
-                || state.is(Blocks.TORCH)
-                || state.is(Blocks.WALL_TORCH)
                 || state.is(Blocks.CHEST)
                 || state.is(Blocks.CRAFTING_TABLE)
                 || state.is(Blocks.FURNACE);
@@ -258,9 +268,13 @@ public final class TreeDetector {
 
     /**
      * Finds the best matching sapling slot in the maid's inventory (exact species first,
-     * then same-prefix modded sapling, then any sapling the player gave her).
+     * then same-prefix modded sapling, with optional fallback to any sapling).
      */
     public static int findMatchingSaplingSlot(IItemHandler inv, Block logBlock) {
+        return findMatchingSaplingSlot(inv, logBlock, true);
+    }
+
+    public static int findMatchingSaplingSlot(IItemHandler inv, Block logBlock, boolean allowAnyFallback) {
         // 1. Exact vanilla match
         Item vanillaSapling = getVanillaSapling(logBlock);
         if (vanillaSapling != Items.AIR) {
@@ -271,7 +285,7 @@ public final class TreeDetector {
             }
         }
 
-        // 2. Smart modded match by namespace + wood prefix, with fallback to any sapling
+        // 2. Smart modded match by namespace + wood prefix, with optional fallback to any sapling
         ResourceLocation logKey = ForgeRegistries.BLOCKS.getKey(logBlock);
         String ns = logKey != null ? logKey.getNamespace() : "";
         String prefix = logKey != null ? extractWoodPrefix(logKey.getPath()) : "";
@@ -298,13 +312,13 @@ public final class TreeDetector {
         }
 
         if (prefixFallback >= 0) return prefixFallback;
-        return anySaplingFallback;
+        return allowAnyFallback ? anySaplingFallback : -1;
     }
 
     private static String extractWoodPrefix(String path) {
         String p = path;
         if (p.startsWith("stripped_")) p = p.substring("stripped_".length());
-        for (String suffix : new String[]{"_log", "_stem", "_wood", "_trunk"}) {
+        for (String suffix : WOOD_SUFFIXES) {
             if (p.endsWith(suffix)) {
                 return p.substring(0, p.length() - suffix.length());
             }

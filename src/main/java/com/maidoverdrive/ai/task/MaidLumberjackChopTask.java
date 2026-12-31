@@ -7,6 +7,7 @@ import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidInventoryHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
@@ -29,11 +30,17 @@ import java.util.List;
  * Fells a verified natural vanilla or modded tree top-down (pausing when inventory is full)
  * and reliably replants matching saplings (including 2x2 trunks like Dark Oak / Mega Spruce / Mega Jungle)
  * at the tree base via direct canSurvive + setBlock. Any felled base spot that couldn't be replanted
- * immediately is handed off to MaidLumberjackPlantTask.
+ * immediately due to missing saplings is handed off to MaidLumberjackPlantTask.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
     private static final int MAX_SAPLINGS_PER_TREE = 4;
+
+    private enum ReplantResult {
+        PLANTED,
+        NO_SAPLING,
+        CANNOT_SURVIVE
+    }
 
     public MaidLumberjackChopTask() {
         super(ImmutableMap.of(
@@ -59,6 +66,12 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
             }
 
             BlockPos targetPos = tracker.currentBlockPosition().immutable();
+            if (!level.isLoaded(targetPos)) {
+                maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                return;
+            }
+
             BlockState baseState = level.getBlockState(targetPos);
             List<BlockPos> felledPositions = new ArrayList<>();
 
@@ -67,12 +80,16 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
 
                 Block logBlock = baseState.getBlock();
                 TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
+                BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
 
                 if (profile.isVeinMode()) {
                     List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
                     for (BlockPos logPos : treeLogs) {
                         if (!MaidChestHelper.hasEmptySlot(maid)) {
                             break;
+                        }
+                        if (!level.isLoaded(logPos)) {
+                            continue;
                         }
                         BlockState currentState = level.getBlockState(logPos);
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)
@@ -81,12 +98,12 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                                 break;
                             }
                         }
-                        if (MaidToolHelper.breakBlockWithTool(level, maid, logPos)) {
+                        if (MaidToolHelper.breakBlockWithTool(level, maid, logPos, linkedChest)) {
                             felledPositions.add(logPos);
                         }
                     }
                 } else {
-                    if (MaidToolHelper.breakBlockWithTool(level, maid, targetPos)) {
+                    if (MaidToolHelper.breakBlockWithTool(level, maid, targetPos, linkedChest)) {
                         felledPositions.add(targetPos);
                     }
                 }
@@ -98,7 +115,7 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                     // felledPositions is sorted top-down, so iterate from bottom-up
                     for (int i = felledPositions.size() - 1; i >= 0; i--) {
                         BlockPos candidate = felledPositions.get(i);
-                        if (!level.getBlockState(candidate).isAir()) {
+                        if (!level.isLoaded(candidate) || !level.getBlockState(candidate).isAir()) {
                             continue;
                         }
                         // Avoid planting directly under an unchopped trunk in single-block mode
@@ -112,25 +129,33 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                             groundCandidates.add(candidate);
                         }
                     }
-                    int planted = 0;
+
+                    List<BlockPos> baseCandidates = new ArrayList<>();
                     for (BlockPos candidate : groundCandidates) {
-                        if (candidate.getY() > lowestGroundY + 1) {
-                            continue;
+                        if (candidate.getY() <= lowestGroundY + 1) {
+                            baseCandidates.add(candidate);
                         }
-                        if (tryReplantSapling(level, maid, candidate, logBlock)) {
+                    }
+                    // For 2x2 multi-trunk trees, require matching saplings so we don't mix species
+                    boolean allowAnyFallback = baseCandidates.size() < 2;
+
+                    int planted = 0;
+                    for (BlockPos candidate : baseCandidates) {
+                        ReplantResult result = tryReplantSapling(level, maid, candidate, logBlock, allowAnyFallback);
+                        if (result == ReplantResult.PLANTED) {
                             planted++;
                             if (planted >= MAX_SAPLINGS_PER_TREE) {
                                 break;
                             }
-                        } else {
-                            // Remember this spot so MaidLumberjackPlantTask can plant it once she gets saplings
+                        } else if (result == ReplantResult.NO_SAPLING) {
+                            // Only queue for MaidLumberjackPlantTask when saplings are missing (not on soil mismatch)
                             MaidLumberjackPlantTask.rememberReplantSpot(maid, candidate);
                         }
                     }
                 }
             }
 
-            if (felledPositions.isEmpty() && !level.getBlockState(targetPos).isAir()) {
+            if (felledPositions.isEmpty() && level.isLoaded(targetPos) && !level.getBlockState(targetPos).isAir()) {
                 MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPos, gameTime);
             }
 
@@ -139,32 +164,33 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
         });
     }
 
-    private boolean tryReplantSapling(ServerLevel level, EntityMaid maid, BlockPos plantPos, Block logBlock) {
+    private ReplantResult tryReplantSapling(ServerLevel level, EntityMaid maid, BlockPos plantPos,
+                                            Block logBlock, boolean allowAnyFallback) {
         IItemHandler inv = maid.getAvailableInv(true);
-        int slot = TreeDetector.findMatchingSaplingSlot(inv, logBlock);
+        int slot = TreeDetector.findMatchingSaplingSlot(inv, logBlock, allowAnyFallback);
         if (slot < 0) {
-            return false;
+            return ReplantResult.NO_SAPLING;
         }
         ItemStack peek = inv.getStackInSlot(slot);
         if (!(peek.getItem() instanceof BlockItem blockItem)) {
-            return false;
+            return ReplantResult.CANNOT_SURVIVE;
         }
         BlockState saplingState = blockItem.getBlock().defaultBlockState();
         if (!saplingState.canSurvive(level, plantPos)) {
-            return false;
+            return ReplantResult.CANNOT_SURVIVE;
         }
         ItemStack extracted = inv.extractItem(slot, 1, false);
         if (extracted.isEmpty()) {
-            return false;
+            return ReplantResult.NO_SAPLING;
         }
         if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
             level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
                     SoundSource.BLOCKS, 0.8f, 1.0f);
             maid.swing(InteractionHand.MAIN_HAND);
-            return true;
+            return ReplantResult.PLANTED;
         } else {
-            inv.insertItem(slot, extracted, false);
-            return false;
+            MaidInventoryHelper.giveToMaidOrDrop(maid, extracted);
+            return ReplantResult.CANNOT_SURVIVE;
         }
     }
 }

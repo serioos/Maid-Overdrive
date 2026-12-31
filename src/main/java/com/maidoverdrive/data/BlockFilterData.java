@@ -1,5 +1,7 @@
 package com.maidoverdrive.data;
 
+import com.maidoverdrive.config.MaidOverdriveConfig;
+
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
@@ -192,7 +194,11 @@ public class BlockFilterData {
         ).apply(instance, StripMinerConfig::new));
 
         public static StripMinerConfig createDefault() {
-            return new StripMinerConfig(Optional.empty(), Optional.empty(), 0, true, false);
+            boolean bridge = true;
+            try {
+                bridge = MaidOverdriveConfig.STRIP_MINER_DEFAULT_BRIDGE.get();
+            } catch (IllegalStateException ignored) {}
+            return new StripMinerConfig(Optional.empty(), Optional.empty(), 0, bridge, false);
         }
 
         public boolean hasMarkedArea() {
@@ -236,7 +242,15 @@ public class BlockFilterData {
         ).apply(instance, RancherConfig::new));
 
         public static RancherConfig createDefault() {
-            return new RancherConfig(12, 4, false, true, true);
+            int mobCap = 12;
+            int keepCount = 4;
+            boolean butcherMode = false;
+            try {
+                mobCap = Math.max(4, Math.min(64, MaidOverdriveConfig.RANCHER_DEFAULT_MOB_CAP.get()));
+                keepCount = Math.max(2, Math.min(Math.min(32, mobCap), MaidOverdriveConfig.RANCHER_DEFAULT_KEEP_COUNT.get()));
+                butcherMode = MaidOverdriveConfig.RANCHER_DEFAULT_BUTCHER_MODE.get();
+            } catch (IllegalStateException ignored) {}
+            return new RancherConfig(mobCap, keepCount, butcherMode, true, true);
         }
 
         public RancherConfig withMobCap(int newCap) {

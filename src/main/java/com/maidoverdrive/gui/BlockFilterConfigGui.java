@@ -17,6 +17,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 
@@ -24,7 +25,7 @@ import java.util.*;
 
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
- * Supports visual Block Picker (text ID box removed), Copy/Paste Maid Config, Multi-Chest Overflow,
+ * Supports visual Block Picker, Copy/Paste Maid Config, Multi-Chest Overflow,
  * Home Mode Work Radius, and dedicated configuration panels for Strip-Miner, Rancher, Sorter,
  * Crafter, Trader, Lighter, Chef, Bonemealer, and Composter.
  */
@@ -251,7 +252,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                     syncAndRebuild();
                 }).bounds(startX + 118, startY + 18, 43, 16).build());
 
-        // Row 3: Visual Block Picker button + Copy/Paste Config buttons (text box ID input removed)
+        // Row 3: Visual Block Picker button + Copy/Paste Config buttons
         this.addRenderableWidget(Button.builder(
                 Component.translatable("gui.maidoverdrive.filter.pick_blocks"),
                 btn -> Minecraft.getInstance().setScreen(new BlockPickerScreen(
@@ -459,8 +460,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = startIndex + i;
             if (idx >= outputs.size()) break;
-            final int entryIdx = idx;
             SorterOutputEntry entry = outputs.get(idx);
+            final BlockPos entryPos = entry.pos();
 
             this.addRenderableWidget(Button.builder(
                     Component.translatable(entry.filter().isBlank()
@@ -478,11 +479,14 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                                 8,
                                 selected -> {
                                     List<SorterOutputEntry> next = new ArrayList<>(localData.getSorterOutputs());
-                                    if (entryIdx < next.size()) {
-                                        next.set(entryIdx, next.get(entryIdx).withFilter(String.join(",", selected)));
-                                        applyClientData(localData.withSorterOutputs(next));
-                                        OverdriveNetwork.CHANNEL.sendToServer(
-                                                new SyncBlockFilterPacket(this.maid.getId(), localData));
+                                    for (int j = 0; j < next.size(); j++) {
+                                        if (next.get(j).pos().equals(entryPos)) {
+                                            next.set(j, next.get(j).withFilter(String.join(",", selected)));
+                                            applyClientData(localData.withSorterOutputs(next));
+                                            OverdriveNetwork.CHANNEL.sendToServer(
+                                                    new SyncBlockFilterPacket(this.maid.getId(), localData));
+                                            break;
+                                        }
                                     }
                                 }
                         ));
@@ -490,8 +494,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
 
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
                 List<SorterOutputEntry> next = new ArrayList<>(localData.getSorterOutputs());
-                if (entryIdx < next.size()) {
-                    next.remove(entryIdx);
+                if (next.removeIf(e -> e.pos().equals(entryPos))) {
                     applyClientData(localData.withSorterOutputs(next));
                     syncAndRebuild();
                 }
@@ -694,7 +697,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             chestColor = 0x225588;
         }
         int textX = entries.size() > ROWS_PER_PAGE ? startX + 44 : startX + 2;
-        graphics.drawString(this.font, chestText, textX, chestY, chestColor, false);
+        int maxW = (localData.getLinkedChest().isPresent() ? (startX + 114) : (startX + 160)) - textX;
+        drawEllipsized(graphics, chestText, textX, chestY, Math.max(24, maxW), chestColor);
     }
 
     private void renderStripMinerText(GuiGraphics graphics, int startX, int startY) {
@@ -729,14 +733,14 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         Component chestText = localData.getLinkedChest()
                 .map(pos -> Component.translatable("gui.maidoverdrive.filter.chest", pos.getX(), pos.getY(), pos.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.filter.chest.none"));
-        graphics.drawString(this.font, chestText, startX + 2, startY + 90, 0x225588, false);
+        drawEllipsized(graphics, chestText, startX + 2, startY + 90, 156, 0x225588);
     }
 
     private void renderSorterText(GuiGraphics graphics, int startX, int startY) {
         Component inText = localData.getLinkedChest()
                 .map(p -> Component.translatable("gui.maidoverdrive.sorter.input", p.getX(), p.getY(), p.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.sorter.input.none"));
-        graphics.drawString(this.font, inText, startX + 2, startY + 2, 0x225588, false);
+        drawEllipsized(graphics, inText, startX + 2, startY + 2, 156, 0x225588);
         graphics.drawString(this.font,
                 Component.translatable("gui.maidoverdrive.sorter.outputs_count", localData.getSorterOutputs().size()),
                 startX + 2, startY + 13, 0x444444, false);
@@ -749,7 +753,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             if (idx >= outputs.size()) break;
             SorterOutputEntry e = outputs.get(idx);
             String label = e.pos().getX() + "," + e.pos().getY() + "," + e.pos().getZ();
-            graphics.drawString(this.font, truncate(label, 16), startX + 2, listY + i * 16 + 3, 0x333333, false);
+            drawEllipsized(graphics, Component.literal(label), startX + 2, listY + i * 16 + 3, 96, 0x333333);
         }
 
         graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.label"),
@@ -773,7 +777,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         Component chestText = localData.getLinkedChest()
                 .map(p -> Component.translatable("gui.maidoverdrive.crafter.chest", p.getX(), p.getY(), p.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.crafter.chest.none"));
-        graphics.drawString(this.font, chestText, startX + 2, startY + 97, 0x225588, false);
+        drawEllipsized(graphics, chestText, startX + 2, startY + 97, 156, 0x225588);
     }
 
     private void renderTraderText(GuiGraphics graphics, int startX, int startY) {
@@ -802,12 +806,25 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         Component chestText = localData.getLinkedChest()
                 .map(pos -> Component.translatable("gui.maidoverdrive.filter.chest", pos.getX(), pos.getY(), pos.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.filter.chest.none"));
-        graphics.drawString(this.font, chestText, startX + 2, startY + 54, 0x225588, false);
+        int chestMaxW = localData.getLinkedChest().isPresent() ? 112 : 156;
+        drawEllipsized(graphics, chestText, startX + 2, startY + 54, chestMaxW, 0x225588);
 
         Component ovText = localData.getOverflowChest()
                 .map(pos -> Component.translatable("gui.maidoverdrive.overflow.chest", pos.getX(), pos.getY(), pos.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.overflow.chest.none"));
-        graphics.drawString(this.font, ovText, startX + 2, startY + 74, 0x886611, false);
+        int ovMaxW = localData.getOverflowChest().isPresent() ? 112 : 156;
+        drawEllipsized(graphics, ovText, startX + 2, startY + 74, ovMaxW, 0x886611);
+    }
+
+    private void drawEllipsized(GuiGraphics graphics, Component text, int x, int y, int maxWidth, int color) {
+        String raw = text.getString();
+        if (this.font.width(raw) <= maxWidth) {
+            graphics.drawString(this.font, raw, x, y, color, false);
+        } else {
+            int ellipsisW = this.font.width("...");
+            String clipped = this.font.plainSubstrByWidth(raw, Math.max(0, maxWidth - ellipsisW)) + "...";
+            graphics.drawString(this.font, clipped, x, y, color, false);
+        }
     }
 
     private static String truncate(String s, int maxLen) {

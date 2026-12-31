@@ -19,6 +19,7 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.MushroomCow;
 import net.minecraft.world.entity.animal.Sheep;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.*;
@@ -33,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Rancher (Breeder / Shearer / Milker / Collector / Optional Butcher) AI:
  * - Feeds breedable animals from inventory or linked chest until configurable per-species mob cap is reached.
- * - Shears sheep directly into inventory (zero ground drops).
- * - Milks cows/mooshrooms into buckets from inventory or linked chest.
+ * - Shears sheep directly into inventory (zero ground drops unless full).
+ * - Milks cows into buckets from inventory or linked chest.
  * - Collects nearby eggs/feathers directly into inventory.
  * - Optional Butcher Mode: kills excess adult animals (preferring a Looting tool) down to keepCount (default 4)
  *   so they can breed again; LivingDropsEvent transfers all drops directly into her inventory.
@@ -57,6 +58,10 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         super(ImmutableMap.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
         ), 200);
+    }
+
+    public static void clearAllCooldowns() {
+        COW_MILK_COOLDOWN.clear();
     }
 
     @Override
@@ -131,14 +136,14 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
             }
         }
 
-        // 2. Milk cows if we have an empty bucket
+        // 2. Milk cows (excluding Mooshrooms) if we have an empty bucket
         if (cfg.milkCows() && MaidOverdriveConfig.RANCHER_MILK_COWS.get()
                 && hasItemInMaidOrChest(level, maid, chestPos, s -> s.is(Items.BUCKET))) {
             long now = level.getGameTime();
             Cow bestCow = null;
             double bestDist = Double.MAX_VALUE;
             for (Animal a : animals) {
-                if (a instanceof Cow cow && !cow.isBaby()) {
+                if (a instanceof Cow cow && !(a instanceof MushroomCow) && !cow.isBaby()) {
                     long lastMilk = COW_MILK_COOLDOWN.getOrDefault(cow.getUUID(), -MILK_COOLDOWN_TICKS);
                     if (now - lastMilk < MILK_COOLDOWN_TICKS) continue;
                     double d = maid.distanceToSqr(cow);
@@ -161,7 +166,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         Animal bestBreed = null;
         double bestBreedDist = Double.MAX_VALUE;
         for (Animal a : animals) {
-            if (a.isBaby() || a.getAge() != 0 || !a.canFallInLove()) continue;
+            if (a.isBaby() || a.getAge() != 0 || a.isInLove() || !a.canFallInLove()) continue;
             int total = totalByType.getOrDefault(a.getType(), 0);
             if (total >= cfg.mobCap()) continue;
             if (!hasItemInMaidOrChest(level, maid, chestPos, a::isFood)) continue;
@@ -229,7 +234,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
         if (currentAction == ActionType.DEPOSIT) {
-            return cachedChest != null;
+            return cachedChest != null && level.isLoaded(cachedChest);
         }
         return currentAction != null && targetAnimal != null && targetAnimal.isAlive();
     }
@@ -299,11 +304,11 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         ItemStack shears = maid.getMainHandItem();
         if (!MaidToolHelper.isUsableTool(shears, MaidToolHelper::isShears)) return;
 
-        // Direct-to-inventory shearing (never spawns ground wool entities!)
+        // Direct-to-inventory shearing (drops safely if both maid and chest are full)
         sheep.setSheared(true);
         int count = 1 + level.random.nextInt(3);
         ItemStack wool = new ItemStack(woolForColor(sheep.getColor()), count);
-        MaidInventoryHelper.giveToMaidOrChest(level, maid, wool, cachedChest);
+        MaidInventoryHelper.giveToMaidOrChestOrDrop(level, maid, wool, cachedChest);
 
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.SHEEP_SHEAR, 0.9f, 1.0f);
@@ -317,18 +322,18 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         if (bucket.isEmpty()) return;
 
         if (COW_MILK_COOLDOWN.size() > 256) {
-            COW_MILK_COOLDOWN.clear();
+            COW_MILK_COOLDOWN.entrySet().removeIf(e -> gameTime - e.getValue() >= MILK_COOLDOWN_TICKS);
         }
         COW_MILK_COOLDOWN.put(cow.getUUID(), gameTime);
 
         ItemStack milk = new ItemStack(Items.MILK_BUCKET);
-        MaidInventoryHelper.giveToMaidOrChest(level, maid, milk, cachedChest);
+        MaidInventoryHelper.giveToMaidOrChestOrDrop(level, maid, milk, cachedChest);
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.COW_MILK, 0.8f, 1.0f);
     }
 
     private void performBreed(ServerLevel level, EntityMaid maid, Animal animal) {
-        if (!animal.canFallInLove() || animal.getAge() != 0) return;
+        if (animal.isInLove() || !animal.canFallInLove() || animal.getAge() != 0) return;
         ItemStack food = extractFromMaidOrChest(level, maid, cachedChest, animal::isFood, 1);
         if (food.isEmpty()) return;
 
@@ -342,6 +347,10 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
             MaidToolHelper.restockToolFromChest(level, maid, cachedChest, MaidToolHelper::isButcherWeapon, true);
         }
         ItemStack weapon = maid.getMainHandItem();
+        if (weapon.isDamageableItem() && MaidToolHelper.isLowDurability(weapon)) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.TOOL_LOW);
+            return;
+        }
         float damage = 8.0f;
         if (weapon.getItem() instanceof SwordItem sword) {
             damage = Math.max(damage, sword.getDamage() + 4.0f);
@@ -353,7 +362,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         maid.swing(InteractionHand.MAIN_HAND);
         // LivingDropsEvent in MaidDropCaptureEvents captures all drops (with Looting!) straight into maid inventory
         animal.hurt(level.damageSources().mobAttack(maid), Math.max(damage, animal.getHealth() + 2.0f));
-        if (weapon.isDamageableItem() && !MaidToolHelper.isLowDurability(weapon)) {
+        if (weapon.isDamageableItem()) {
             weapon.hurtAndBreak(1, maid, m -> m.broadcastBreakEvent(EquipmentSlot.MAINHAND));
         }
     }

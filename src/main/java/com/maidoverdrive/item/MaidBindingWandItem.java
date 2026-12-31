@@ -8,7 +8,6 @@ import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.task.TaskSorter;
-import com.maidoverdrive.task.TaskStripMiner;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.ChatFormatting;
@@ -38,7 +37,7 @@ import java.util.*;
 /**
  * Maid Binding Wand:
  * - Shift + Right-Click Air: cycles bind mode (Primary/Filter -> Overflow/Output -> Quarry Corners).
- * - Shift + Right-Click a storage container: copies container coordinates.
+ * - Shift + Right-Click a storage container: copies container coordinates (and dimension).
  * - Shift + Right-Click any block: copies block ID (or sets Quarry Corner 1/2 in Quarry mode).
  * - Shift + Right-Click an owned Maid: copies her full Maid Overdrive config onto the wand!
  * - Right-Click an owned Maid: links copied container (Primary, Overflow/Output, or Sorter Output),
@@ -48,6 +47,7 @@ import java.util.*;
 public class MaidBindingWandItem extends Item {
     private static final String TAG_MODE = "Mode";
     private static final String TAG_BIND_TARGET = "BindTarget";
+    private static final String TAG_DIM = "Dim";
     private static final String MODE_CHEST = "chest";
     private static final String MODE_BLOCK = "block";
     private static final String MODE_QUARRY = "quarry";
@@ -81,7 +81,22 @@ public class MaidBindingWandItem extends Item {
         if (tag == null || !tag.contains(TAG_BIND_TARGET)) {
             return TARGET_PRIMARY;
         }
-        return tag.getString(TAG_BIND_TARGET);
+        String raw = tag.getString(TAG_BIND_TARGET);
+        return switch (raw) {
+            case TARGET_PRIMARY, TARGET_OVERFLOW, TARGET_QUARRY -> raw;
+            default -> TARGET_PRIMARY;
+        };
+    }
+
+    private static boolean isWrongDimension(CompoundTag tag, Level targetLevel) {
+        if (!tag.contains(TAG_DIM, Tag.TAG_STRING)) {
+            return false;
+        }
+        String storedDim = tag.getString(TAG_DIM);
+        if (storedDim.isEmpty()) {
+            return false;
+        }
+        return !storedDim.equals(targetLevel.dimension().location().toString());
     }
 
     @Override
@@ -120,11 +135,14 @@ public class MaidBindingWandItem extends Item {
 
         if (!level.isClientSide) {
             CompoundTag tag = stack.getOrCreateTag();
+            String currentDim = level.dimension().location().toString();
 
             // Quarry corner marking mode
             if (TARGET_QUARRY.equals(bindTarget)) {
                 tag.putString(TAG_MODE, MODE_QUARRY);
-                if (!tag.getBoolean(TAG_HAS_C1) || tag.getBoolean(TAG_HAS_C2)) {
+                boolean dimMismatch = tag.contains(TAG_DIM, Tag.TAG_STRING) && !currentDim.equals(tag.getString(TAG_DIM));
+                if (!tag.getBoolean(TAG_HAS_C1) || tag.getBoolean(TAG_HAS_C2) || dimMismatch) {
+                    tag.putString(TAG_DIM, currentDim);
                     tag.putInt(TAG_C1_X, pos.getX());
                     tag.putInt(TAG_C1_Y, pos.getY());
                     tag.putInt(TAG_C1_Z, pos.getZ());
@@ -151,6 +169,7 @@ public class MaidBindingWandItem extends Item {
             boolean isContainer = MaidChestHelper.isStorageContainer(be);
             if (isContainer) {
                 tag.putString(TAG_MODE, MODE_CHEST);
+                tag.putString(TAG_DIM, currentDim);
                 tag.putInt(TAG_CHEST_X, pos.getX());
                 tag.putInt(TAG_CHEST_Y, pos.getY());
                 tag.putInt(TAG_CHEST_Z, pos.getZ());
@@ -247,6 +266,13 @@ public class MaidBindingWandItem extends Item {
                         true);
                 return InteractionResult.CONSUME;
             }
+            if (isWrongDimension(tag, maid.level())) {
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.wrong_dimension", maid.getDisplayName())
+                                .withStyle(ChatFormatting.RED),
+                        true);
+                return InteractionResult.CONSUME;
+            }
             BlockPos c1 = new BlockPos(tag.getInt(TAG_C1_X), tag.getInt(TAG_C1_Y), tag.getInt(TAG_C1_Z));
             BlockPos c2 = new BlockPos(tag.getInt(TAG_C2_X), tag.getInt(TAG_C2_Y), tag.getInt(TAG_C2_Z));
             StripMinerConfig updatedSm = current.getStripMinerConfig().withCorners(Optional.of(c1), Optional.of(c2));
@@ -260,6 +286,13 @@ public class MaidBindingWandItem extends Item {
 
         // Link Chest (Primary / Overflow-Output / Sorter Output)
         if (MODE_CHEST.equals(mode)) {
+            if (isWrongDimension(tag, maid.level())) {
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.wrong_dimension", maid.getDisplayName())
+                                .withStyle(ChatFormatting.RED),
+                        true);
+                return InteractionResult.CONSUME;
+            }
             BlockPos chestPos = new BlockPos(tag.getInt(TAG_CHEST_X), tag.getInt(TAG_CHEST_Y), tag.getInt(TAG_CHEST_Z));
 
             // Sorter maid: first chest = Input Chest, additional chests (or Overflow mode) = Output Chests

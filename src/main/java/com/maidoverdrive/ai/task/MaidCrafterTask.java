@@ -19,10 +19,14 @@ import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.TransientCraftingContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -32,10 +36,24 @@ import java.util.*;
 /**
  * Auto-Crafter AI:
  * Pulls raw resources from her linked chest, crafts them into one of up to 3 configured
- * crafting recipes, and places the crafted output directly into another chest touching
- * the linked chest (or her linked overflow/output chest).
+ * crafting recipes, and places the crafted output directly into her linked overflow/output
+ * chest or a chest touching the linked chest.
  */
 public class MaidCrafterTask extends Behavior<EntityMaid> {
+    private static volatile Map<String, List<CraftingRecipe>> RECIPE_CACHE = null;
+
+    private static final AbstractContainerMenu DUMMY_MENU = new AbstractContainerMenu(null, -1) {
+        @Override
+        public ItemStack quickMoveStack(Player player, int index) {
+            return ItemStack.EMPTY;
+        }
+
+        @Override
+        public boolean stillValid(Player player) {
+            return false;
+        }
+    };
+
     private BlockPos inputChestPos = null;
     private BlockPos outputChestPos = null;
     private CraftingRecipe readyRecipe = null;
@@ -45,6 +63,10 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         super(ImmutableMap.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
         ), 180);
+    }
+
+    public static void clearRecipeCache() {
+        RECIPE_CACHE = null;
     }
 
     @Override
@@ -74,9 +96,10 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             return false;
         }
 
-        // Resolve output chest touching the linked chest (or explicit overflow chest if no touching chest)
-        BlockPos outPos = MaidChestHelper.findAdjacentOutputChest(level, inPos)
-                .or(data::getOverflowChest)
+        // Prefer explicit linked overflow/output chest first, then adjacent chest touching input chest
+        BlockPos outPos = data.getOverflowChest()
+                .filter(p -> MaidChestHelper.getItemHandler(level, p).isPresent())
+                .or(() -> MaidChestHelper.findAdjacentOutputChest(level, inPos))
                 .orElse(null);
         if (outPos == null || MaidChestHelper.getItemHandler(level, outPos).isEmpty()) {
             MaidStatusTracker.setStatus(maid, MaidStatus.NO_CHEST);
@@ -86,6 +109,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         IItemHandler inHandler = inHandlerOpt.get();
         int maxRecipes = MaidOverdriveConfig.CRAFTER_MAX_RECIPES.get();
         int limit = Math.min(configured.size(), maxRecipes);
+        boolean sawChestFull = false;
 
         for (int i = 0; i < limit; i++) {
             String targetId = configured.get(i);
@@ -93,9 +117,9 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             for (CraftingRecipe recipe : matchingRecipes) {
                 ItemStack result = recipe.getResultItem(level.registryAccess());
                 if (result.isEmpty()) continue;
-                if (!canCraftOnce(inHandler, recipe)) continue;
+                if (!canCraftOnce(level, inHandler, recipe)) continue;
                 if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outPos, result)) {
-                    MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
+                    sawChestFull = true;
                     continue;
                 }
                 this.inputChestPos = inPos;
@@ -104,6 +128,9 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                 MaidStatusTracker.clearStatus(maid);
                 return true;
             }
+        }
+        if (sawChestFull) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
         }
         return false;
     }
@@ -117,7 +144,8 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return inputChestPos != null && outputChestPos != null && readyRecipe != null;
+        return inputChestPos != null && outputChestPos != null && readyRecipe != null
+                && level.isLoaded(inputChestPos) && level.isLoaded(outputChestPos);
     }
 
     @Override
@@ -131,26 +159,26 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                 int maxCrafts = MaidOverdriveConfig.CRAFTER_CRAFTS_PER_CYCLE.get();
                 int crafted = 0;
                 for (int c = 0; c < maxCrafts; c++) {
-                    ItemStack result = readyRecipe.getResultItem(level.registryAccess()).copy();
-                    if (result.isEmpty()) break;
-                    if (!canCraftOnce(inHandler, readyRecipe)) break;
-                    if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outputChestPos, result)) {
+                    ItemStack previewResult = readyRecipe.getResultItem(level.registryAccess());
+                    if (previewResult.isEmpty()) break;
+                    if (!canCraftOnce(level, inHandler, readyRecipe)) break;
+                    if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outputChestPos, previewResult)) {
                         MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
                         break;
                     }
-                    List<ItemStack> leftovers = consumeIngredients(inHandler, readyRecipe);
-                    if (leftovers == null) break;
+                    CraftResult craftResult = consumeAndAssemble(level, maid, inHandler, readyRecipe);
+                    if (craftResult == null) break;
 
-                    ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, result);
+                    ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, craftResult.output());
                     if (!rem.isEmpty()) {
-                        MaidInventoryHelper.giveToMaid(maid, rem);
+                        MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
                     }
-                    // Return container leftovers (e.g. empty buckets from cake) to input chest
-                    for (ItemStack left : leftovers) {
+                    // Return container leftovers (e.g. empty buckets from cake) to input chest or maid/drop
+                    for (ItemStack left : craftResult.leftovers()) {
                         if (left.isEmpty()) continue;
                         ItemStack lr = ItemHandlerHelper.insertItemStacked(inHandler, left, false);
                         if (!lr.isEmpty()) {
-                            MaidInventoryHelper.giveToMaid(maid, lr);
+                            MaidInventoryHelper.giveToMaidOrDrop(maid, lr);
                         }
                     }
                     crafted++;
@@ -178,29 +206,56 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         readyRecipe = null;
     }
 
+    private record CraftResult(ItemStack output, List<ItemStack> leftovers) {}
+
     private List<CraftingRecipe> findRecipesForTarget(ServerLevel level, String targetId) {
         if (targetId == null || targetId.isBlank()) return List.of();
-        String norm = targetId.trim().toLowerCase(Locale.ROOT);
-        List<CraftingRecipe> matches = new ArrayList<>();
-        for (CraftingRecipe recipe : level.getRecipeManager().getAllRecipesFor(RecipeType.CRAFTING)) {
-            if (recipe.isSpecial()) continue;
-            if (recipe.getId().toString().equalsIgnoreCase(norm)) {
-                matches.add(recipe);
-                continue;
-            }
-            ItemStack out = recipe.getResultItem(level.registryAccess());
-            if (out.isEmpty()) continue;
-            ResourceLocation outKey = ForgeRegistries.ITEMS.getKey(out.getItem());
-            if (outKey != null && outKey.toString().equalsIgnoreCase(norm)) {
-                matches.add(recipe);
-            }
+        Map<String, List<CraftingRecipe>> cache = RECIPE_CACHE;
+        if (cache == null) {
+            cache = buildRecipeCache(level);
+            RECIPE_CACHE = cache;
         }
-        return matches;
+        String norm = targetId.trim().toLowerCase(Locale.ROOT);
+        return cache.getOrDefault(norm, List.of());
     }
 
-    private boolean canCraftOnce(IItemHandler chest, CraftingRecipe recipe) {
+    private static Map<String, List<CraftingRecipe>> buildRecipeCache(ServerLevel level) {
+        Map<String, List<CraftingRecipe>> map = new HashMap<>();
+        for (CraftingRecipe recipe : level.getRecipeManager().getAllRecipesFor(RecipeType.CRAFTING)) {
+            if (recipe.isSpecial()) continue;
+            String recipeKey = recipe.getId().toString().toLowerCase(Locale.ROOT);
+            map.computeIfAbsent(recipeKey, k -> new ArrayList<>()).add(recipe);
+
+            ItemStack out = recipe.getResultItem(level.registryAccess());
+            if (!out.isEmpty()) {
+                ResourceLocation outKey = ForgeRegistries.ITEMS.getKey(out.getItem());
+                if (outKey != null) {
+                    String itemKey = outKey.toString().toLowerCase(Locale.ROOT);
+                    if (!itemKey.equals(recipeKey)) {
+                        map.computeIfAbsent(itemKey, k -> new ArrayList<>()).add(recipe);
+                    }
+                }
+            }
+        }
+        return map;
+    }
+
+    private static int gridSlotForIngredient(CraftingRecipe recipe, int ingredientIndex) {
+        if (recipe instanceof ShapedRecipe shaped) {
+            int width = shaped.getWidth();
+            if (width > 0 && width <= 3) {
+                int row = ingredientIndex / width;
+                int col = ingredientIndex % width;
+                int slot = row * 3 + col;
+                return slot < 9 ? slot : -1;
+            }
+        }
+        return ingredientIndex < 9 ? ingredientIndex : -1;
+    }
+
+    private boolean canCraftOnce(ServerLevel level, IItemHandler chest, CraftingRecipe recipe) {
         NonNullList<Ingredient> ingredients = recipe.getIngredients();
-        if (ingredients.isEmpty()) return false;
+        if (ingredients.isEmpty() || ingredients.size() > 9) return false;
 
         int slots = chest.getSlots();
         int[] available = new int[slots];
@@ -208,14 +263,23 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             available[i] = chest.getStackInSlot(i).getCount();
         }
 
-        for (Ingredient ing : ingredients) {
+        TransientCraftingContainer grid = new TransientCraftingContainer(DUMMY_MENU, 3, 3);
+        int shapelessSlot = 0;
+        for (int idx = 0; idx < ingredients.size(); idx++) {
+            Ingredient ing = ingredients.get(idx);
             if (ing.isEmpty()) continue;
+            int gridSlot = (recipe instanceof ShapedRecipe)
+                    ? gridSlotForIngredient(recipe, idx)
+                    : shapelessSlot++;
+            if (gridSlot < 0 || gridSlot >= 9) return false;
+
             boolean matched = false;
             for (int i = 0; i < slots; i++) {
                 if (available[i] <= 0) continue;
                 ItemStack stack = chest.getStackInSlot(i);
                 if (ing.test(stack)) {
                     available[i]--;
+                    grid.setItem(gridSlot, stack.copyWithCount(1));
                     matched = true;
                     break;
                 }
@@ -224,20 +288,34 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                 return false;
             }
         }
-        return true;
+        return recipe.matches(grid, level);
     }
 
     /**
-     * Extracts all required ingredients for 1 craft from chest and returns any container
-     * crafting remainders (e.g. empty buckets). Returns null if extraction failed.
+     * Extracts all required ingredients for 1 craft from chest, verifies via TransientCraftingContainer,
+     * assembles the output, and returns container leftovers via recipe.getRemainingItems().
+     * Rolls back cleanly (without voiding items) if extraction or recipe matching fails.
      */
-    private List<ItemStack> consumeIngredients(IItemHandler chest, CraftingRecipe recipe) {
+    private CraftResult consumeAndAssemble(ServerLevel level, EntityMaid maid,
+                                           IItemHandler chest, CraftingRecipe recipe) {
         NonNullList<Ingredient> ingredients = recipe.getIngredients();
-        List<ItemStack> consumed = new ArrayList<>();
-        List<ItemStack> leftovers = new ArrayList<>();
+        if (ingredients.isEmpty() || ingredients.size() > 9) return null;
 
-        for (Ingredient ing : ingredients) {
+        List<ItemStack> consumed = new ArrayList<>();
+        TransientCraftingContainer grid = new TransientCraftingContainer(DUMMY_MENU, 3, 3);
+        int shapelessSlot = 0;
+
+        for (int idx = 0; idx < ingredients.size(); idx++) {
+            Ingredient ing = ingredients.get(idx);
             if (ing.isEmpty()) continue;
+            int gridSlot = (recipe instanceof ShapedRecipe)
+                    ? gridSlotForIngredient(recipe, idx)
+                    : shapelessSlot++;
+            if (gridSlot < 0 || gridSlot >= 9) {
+                rollbackConsumed(chest, maid, consumed);
+                return null;
+            }
+
             boolean took = false;
             for (int i = 0; i < chest.getSlots(); i++) {
                 ItemStack stack = chest.getStackInSlot(i);
@@ -245,22 +323,46 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                     ItemStack extracted = chest.extractItem(i, 1, false);
                     if (!extracted.isEmpty()) {
                         consumed.add(extracted);
-                        if (extracted.hasCraftingRemainingItem()) {
-                            leftovers.add(extracted.getCraftingRemainingItem());
-                        }
+                        grid.setItem(gridSlot, extracted.copyWithCount(1));
                         took = true;
                         break;
                     }
                 }
             }
             if (!took) {
-                // Roll back consumed items if something changed concurrently
-                for (ItemStack c : consumed) {
-                    ItemHandlerHelper.insertItemStacked(chest, c, false);
-                }
+                rollbackConsumed(chest, maid, consumed);
                 return null;
             }
         }
-        return leftovers;
+
+        if (!recipe.matches(grid, level)) {
+            rollbackConsumed(chest, maid, consumed);
+            return null;
+        }
+
+        ItemStack assembled = recipe.assemble(grid, level.registryAccess());
+        if (assembled.isEmpty()) {
+            rollbackConsumed(chest, maid, consumed);
+            return null;
+        }
+
+        NonNullList<ItemStack> remaining = recipe.getRemainingItems(grid);
+        List<ItemStack> leftovers = new ArrayList<>();
+        for (ItemStack rem : remaining) {
+            if (!rem.isEmpty()) {
+                leftovers.add(rem);
+            }
+        }
+        return new CraftResult(assembled, leftovers);
+    }
+
+    private void rollbackConsumed(IItemHandler chest, EntityMaid maid, List<ItemStack> consumed) {
+        for (ItemStack c : consumed) {
+            if (c.isEmpty()) continue;
+            ItemStack rem = ItemHandlerHelper.insertItemStacked(chest, c, false);
+            if (!rem.isEmpty()) {
+                MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
+            }
+        }
     }
 }

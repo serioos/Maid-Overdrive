@@ -38,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     private static final Map<UUID, Deque<BlockPos>> PENDING_SPOTS = new ConcurrentHashMap<>();
     private static final int MAX_PENDING_PER_MAID = 32;
+    private static final int MAX_TRACKED_MAIDS = 256;
     private static final int SAPLING_SPACING = 3;
 
     private BlockPos targetPlantPos = null;
@@ -52,8 +53,12 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     }
 
     public static void rememberReplantSpot(EntityMaid maid, BlockPos pos) {
-        if (PENDING_SPOTS.size() > 64) {
-            PENDING_SPOTS.clear();
+        if (PENDING_SPOTS.size() >= MAX_TRACKED_MAIDS && !PENDING_SPOTS.containsKey(maid.getUUID())) {
+            Iterator<UUID> it = PENDING_SPOTS.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            }
         }
         Deque<BlockPos> queue = PENDING_SPOTS.computeIfAbsent(maid.getUUID(), id -> new ArrayDeque<>());
         BlockPos immutable = pos.immutable();
@@ -63,6 +68,14 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             }
             queue.addLast(immutable);
         }
+    }
+
+    public static void removeMaidPendingSpots(UUID maidId) {
+        PENDING_SPOTS.remove(maidId);
+    }
+
+    public static void clearAllPendingSpots() {
+        PENDING_SPOTS.clear();
     }
 
     @Override
@@ -119,6 +132,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetPlantPos == null
+                || !level.isLoaded(targetPlantPos)
                 || !BlockFilterHelper.getProfile(maid).isAutoReplant()
                 || maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get())) {
             return false;
@@ -131,7 +145,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
     @Override
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetPlantPos == null) return;
+        if (targetPlantPos == null || !level.isLoaded(targetPlantPos)) return;
 
         if (targetPlantPos.closerToCenterThan(maid.position(), 3.5D)) {
             if (restockingSaplings) {
@@ -140,7 +154,10 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                 if (!pulled.isEmpty()) {
                     ItemStack rem = MaidInventoryHelper.giveToMaid(maid, pulled);
                     if (!rem.isEmpty()) {
-                        MaidChestHelper.insertWithOverflow(level, maid, targetPlantPos, rem);
+                        rem = MaidChestHelper.insertWithOverflow(level, maid, targetPlantPos, rem);
+                    }
+                    if (!rem.isEmpty()) {
+                        MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
                     }
                     maid.swing(InteractionHand.MAIN_HAND);
                     maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
@@ -163,43 +180,42 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetPlantPos != null && !restockingSaplings) {
-            MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPlantPos, gameTime);
-        }
         targetPlantPos = null;
         restockingSaplings = false;
     }
 
     private boolean tryPlantAnySapling(ServerLevel level, EntityMaid maid, BlockPos plantPos) {
-        if (!level.getBlockState(plantPos).isAir()) {
+        if (!level.isLoaded(plantPos) || !level.getBlockState(plantPos).isAir()) {
             return false;
         }
         IItemHandler inv = maid.getAvailableInv(true);
-        int slot = TreeDetector.findAnySaplingSlot(inv);
-        if (slot < 0) {
-            return false;
+        for (int slot = 0; slot < inv.getSlots(); slot++) {
+            ItemStack peek = inv.getStackInSlot(slot);
+            if (peek.isEmpty() || !peek.is(ItemTags.SAPLINGS)) {
+                continue;
+            }
+            if (!(peek.getItem() instanceof BlockItem blockItem)) {
+                continue;
+            }
+            BlockState saplingState = blockItem.getBlock().defaultBlockState();
+            if (!saplingState.canSurvive(level, plantPos)) {
+                continue;
+            }
+            ItemStack extracted = inv.extractItem(slot, 1, false);
+            if (extracted.isEmpty()) {
+                continue;
+            }
+            if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
+                level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
+                        SoundSource.BLOCKS, 0.8f, 1.0f);
+                maid.swing(InteractionHand.MAIN_HAND);
+                return true;
+            } else {
+                MaidInventoryHelper.giveToMaidOrDrop(maid, extracted);
+                return false;
+            }
         }
-        ItemStack peek = inv.getStackInSlot(slot);
-        if (!(peek.getItem() instanceof BlockItem blockItem)) {
-            return false;
-        }
-        BlockState saplingState = blockItem.getBlock().defaultBlockState();
-        if (!saplingState.canSurvive(level, plantPos)) {
-            return false;
-        }
-        ItemStack extracted = inv.extractItem(slot, 1, false);
-        if (extracted.isEmpty()) {
-            return false;
-        }
-        if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
-            level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
-                    SoundSource.BLOCKS, 0.8f, 1.0f);
-            maid.swing(InteractionHand.MAIN_HAND);
-            return true;
-        } else {
-            inv.insertItem(slot, extracted, false);
-            return false;
-        }
+        return false;
     }
 
     private BlockPos findPlantSpot(ServerLevel level, EntityMaid maid, BlockState saplingState) {
@@ -210,6 +226,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             while (!pending.isEmpty()) {
                 BlockPos spot = pending.pollFirst();
                 if (spot == null) continue;
+                if (!level.isLoaded(spot)) continue;
                 if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, spot, gameTime)) continue;
                 if (!BlockFilterHelper.isWithinWorkArea(maid, spot) || !isWithinOwnerFollowRange(maid, spot)) continue;
                 if (isValidPendingSpot(level, spot, saplingState)) {
@@ -228,6 +245,9 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                     if (Math.abs(x) != r && Math.abs(z) != r) continue;
                     for (int dy = 0; dy <= 3; dy = dy > 0 ? -dy : 1 - dy) {
                         cursor.setWithOffset(origin, x, dy, z);
+                        if (!level.isLoaded(cursor)) {
+                            continue;
+                        }
                         if (!BlockFilterHelper.isWithinWorkArea(maid, cursor) || !isWithinOwnerFollowRange(maid, cursor)) {
                             continue;
                         }
@@ -245,6 +265,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     }
 
     private boolean isValidPendingSpot(ServerLevel level, BlockPos pos, BlockState saplingState) {
+        if (!level.isLoaded(pos)) return false;
         if (!level.getBlockState(pos).isAir()) return false;
         if (BlockFilterHelper.isLogLikeBlock(level.getBlockState(pos.above()))) return false;
         if (!TreeDetector.isValidTreeGround(level, pos.below(), level.getBlockState(pos.below()))) return false;
@@ -252,6 +273,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     }
 
     private boolean isValidOpenPlantSpot(ServerLevel level, BlockPos pos, BlockState saplingState) {
+        if (!level.isLoaded(pos)) return false;
         if (!level.getBlockState(pos).isAir()) return false;
         BlockState below = level.getBlockState(pos.below());
         if (!TreeDetector.isValidTreeGround(level, pos.below(), below)) return false;
@@ -260,7 +282,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
         for (int y = 1; y <= 4; y++) {
             probe.set(pos.getX(), pos.getY() + y, pos.getZ());
-            if (!level.getBlockState(probe).getCollisionShape(level, probe).isEmpty()) {
+            if (!level.isLoaded(probe) || !level.getBlockState(probe).getCollisionShape(level, probe).isEmpty()) {
                 return false;
             }
         }
@@ -270,6 +292,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                 for (int dy = -1; dy <= 2; dy++) {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     probe.set(pos.getX() + dx, pos.getY() + dy, pos.getZ() + dz);
+                    if (!level.isLoaded(probe)) continue;
                     BlockState s = level.getBlockState(probe);
                     if (s.isAir()) continue;
                     if (s.is(BlockTags.SAPLINGS) || BlockFilterHelper.isLogLikeBlock(s)) {

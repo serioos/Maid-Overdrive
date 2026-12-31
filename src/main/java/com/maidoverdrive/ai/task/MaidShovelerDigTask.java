@@ -21,8 +21,8 @@ import java.util.List;
 
 /**
  * Excavates filtered soft blocks (sand, dirt, gravel, clay, soul sand, etc.)
- * safely top-down without digging under the maid's own feet or adjacent to lava,
- * and pauses when the maid's inventory is full.
+ * safely top-down with line-of-sight verification, without digging under the maid's
+ * own feet or adjacent to lava, and pauses when the maid's inventory is full.
  */
 public class MaidShovelerDigTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -36,14 +36,17 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         return maid.getBrain().getMemory(InitEntities.TARGET_POS.get())
-                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.getEyePosition(), REACH_DIST))
+                .map(tracker -> {
+                    BlockPos pos = tracker.currentBlockPosition();
+                    return pos.closerToCenterThan(maid.getEyePosition(), REACH_DIST)
+                            && AbstractGatheringMoveTask.hasDirectLineOfSight(level, maid, pos);
+                })
                 .orElse(false);
     }
 
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
-            // Pause cleanly if backpack is already full (don't blacklist the block)
             if (!MaidChestHelper.hasEmptySlot(maid)) {
                 maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
                 maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
@@ -52,6 +55,7 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
 
             BlockPos origin = tracker.currentBlockPosition().immutable();
             BlockState state = level.getBlockState(origin);
+            BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
             boolean brokeAny = false;
 
             if (BlockFilterHelper.matchesShovelFilter(maid, state)
@@ -72,13 +76,13 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
                                 break;
                             }
                         }
-                        if (MaidToolHelper.breakBlockWithTool(level, maid, blockPos)) {
+                        if (MaidToolHelper.breakBlockWithTool(level, maid, blockPos, linkedChest)) {
                             brokeAny = true;
                         }
                     }
                 } else if (!origin.equals(maid.blockPosition().below())
                         && !VeinFinder.isAdjacentToLava(level, origin)) {
-                    brokeAny = MaidToolHelper.breakBlockWithTool(level, maid, origin);
+                    brokeAny = MaidToolHelper.breakBlockWithTool(level, maid, origin, linkedChest);
                 }
             }
 

@@ -35,7 +35,7 @@ import java.util.function.Consumer;
 /**
  * Visual icon-grid block picker screen with live search, Select All / Unselect All,
  * and click-to-toggle selection scoped strictly to the maid's active task and active
- * Whitelist/Blacklist mode.
+ * Whitelist/Blacklist mode. Batches changes and syncs once on close.
  */
 public class BlockPickerScreen extends Screen {
     private static final int PANEL_W = 256;
@@ -44,6 +44,8 @@ public class BlockPickerScreen extends Screen {
     private static final int ROWS = 6;
     private static final int PER_PAGE = COLS * ROWS;
     private static final int CELL_SIZE = 22;
+
+    private static final Map<String, List<BlockOption>> OPTION_CACHE = new HashMap<>();
 
     private record BlockOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
 
@@ -64,6 +66,7 @@ public class BlockPickerScreen extends Screen {
     private Button selectAllBtn;
 
     private boolean selectedOnly = false;
+    private boolean dirty = false;
     private int page = 0;
     private int panelX;
     private int panelY;
@@ -81,7 +84,16 @@ public class BlockPickerScreen extends Screen {
         TaskFilterProfile profile = initialData.getProfile(this.taskId);
         this.isWhitelistMode = profile.isWhitelist();
         this.selectedIds = new LinkedHashSet<>(profile.getActiveEntries());
-        this.allEligible = collectEligibleBlocks(maid.getTask(), this.isWhitelistMode);
+        this.allEligible = getOrBuildEligibleBlocks(maid.getTask(), this.isWhitelistMode);
+    }
+
+    public static void clearCache() {
+        OPTION_CACHE.clear();
+    }
+
+    private static List<BlockOption> getOrBuildEligibleBlocks(IMaidTask task, boolean isWhitelist) {
+        String key = (task != null ? task.getUid().toString() : "default") + ":" + isWhitelist;
+        return OPTION_CACHE.computeIfAbsent(key, k -> collectEligibleBlocks(task, isWhitelist));
     }
 
     private static List<BlockOption> collectEligibleBlocks(IMaidTask task, boolean isWhitelist) {
@@ -152,7 +164,7 @@ public class BlockPickerScreen extends Screen {
             }
             return a.displayName().compareToIgnoreCase(b.displayName());
         });
-        return options;
+        return List.copyOf(options);
     }
 
     @Override
@@ -237,7 +249,7 @@ public class BlockPickerScreen extends Screen {
                 selectedIds.add(opt.id());
             }
         }
-        commitSelection();
+        dirty = true;
         if (selectedOnly) {
             refreshFiltered();
         } else {
@@ -383,7 +395,7 @@ public class BlockPickerScreen extends Screen {
         } else {
             selectedIds.add(blockId);
         }
-        commitSelection();
+        dirty = true;
         Minecraft.getInstance().getSoundManager().play(
                 SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         if (selectedOnly) {
@@ -398,10 +410,14 @@ public class BlockPickerScreen extends Screen {
         TaskFilterProfile updatedProfile = currentProfile.withActiveEntries(new ArrayList<>(selectedIds));
         currentData = currentData.withProfile(this.taskId, updatedProfile);
         onUpdate.accept(currentData);
+        dirty = false;
     }
 
     @Override
     public void onClose() {
+        if (dirty) {
+            commitSelection();
+        }
         Minecraft.getInstance().setScreen(this.parent);
     }
 

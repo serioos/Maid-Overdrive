@@ -26,6 +26,7 @@ import java.util.function.Consumer;
  * - Crafter: pick up to N (default 3) craftable recipe outputs.
  * - Trader: pick desired items to buy from villagers.
  * - Sorter: pick item filter(s) for an output chest.
+ * Caches option lists client-side and batch-syncs once on close.
  */
 public class ItemPickerScreen extends Screen {
     private static final int PANEL_W = 256;
@@ -42,6 +43,8 @@ public class ItemPickerScreen extends Screen {
     }
 
     private record ItemOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
+
+    private static final Map<PickerMode, List<ItemOption>> OPTION_CACHE = new EnumMap<>(PickerMode.class);
 
     private static final Set<String> COMMON_TRADER_ITEMS = Set.of(
             "minecraft:emerald", "minecraft:enchanted_book", "minecraft:golden_carrot",
@@ -69,6 +72,7 @@ public class ItemPickerScreen extends Screen {
     private Button selectedOnlyBtn;
 
     private boolean selectedOnly = false;
+    private boolean dirty = false;
     private int page = 0;
     private int panelX;
     private int panelY;
@@ -83,7 +87,23 @@ public class ItemPickerScreen extends Screen {
         this.maxSelections = Math.max(1, maxSelections);
         this.onUpdate = onUpdate;
         this.selectedIds = new LinkedHashSet<>(initialSelected);
-        this.allOptions = collectEligibleItems(mode);
+        this.allOptions = getOrBuildEligibleItems(mode);
+    }
+
+    public static void clearCache() {
+        OPTION_CACHE.clear();
+    }
+
+    private static List<ItemOption> getOrBuildEligibleItems(PickerMode mode) {
+        List<ItemOption> cached = OPTION_CACHE.get(mode);
+        if (cached != null) {
+            return cached;
+        }
+        List<ItemOption> built = collectEligibleItems(mode);
+        if (!built.isEmpty()) {
+            OPTION_CACHE.put(mode, built);
+        }
+        return built;
     }
 
     private static List<ItemOption> collectEligibleItems(PickerMode mode) {
@@ -107,7 +127,7 @@ public class ItemPickerScreen extends Screen {
                 }
             }
             options.sort(Comparator.comparing(ItemOption::displayName, String.CASE_INSENSITIVE_ORDER));
-            return options;
+            return List.copyOf(options);
         }
 
         for (Map.Entry<ResourceKey<Item>, Item> entry : ForgeRegistries.ITEMS.getEntries()) {
@@ -127,7 +147,7 @@ public class ItemPickerScreen extends Screen {
             }
             return a.displayName().compareToIgnoreCase(b.displayName());
         });
-        return options;
+        return List.copyOf(options);
     }
 
     @Override
@@ -181,9 +201,11 @@ public class ItemPickerScreen extends Screen {
         this.addRenderableWidget(Button.builder(
                 Component.translatable("gui.maidoverdrive.filter.clear"),
                 btn -> {
-                    selectedIds.clear();
-                    commitSelection();
-                    refreshFiltered();
+                    if (!selectedIds.isEmpty()) {
+                        selectedIds.clear();
+                        dirty = true;
+                        refreshFiltered();
+                    }
                 }).bounds(this.panelX + 114, footerY, 64, 18).build());
 
         this.addRenderableWidget(Button.builder(
@@ -226,8 +248,9 @@ public class ItemPickerScreen extends Screen {
             case TRADER_ITEMS -> "gui.maidoverdrive.item_picker.title.trader";
             case SORTER_FILTER -> "gui.maidoverdrive.item_picker.title.sorter";
         };
+        boolean atLimit = selectedIds.size() >= maxSelections;
         Component titleText = Component.translatable(titleKey, selectedIds.size(), maxSelections);
-        graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, 0xFFFFFFFF, true);
+        graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, atLimit ? 0xFFFFCC66 : 0xFFFFFFFF, true);
 
         int totalPages = Math.max(1, (filtered.size() + PER_PAGE - 1) / PER_PAGE);
         String pageLabel = (page + 1) + "/" + totalPages;
@@ -263,13 +286,21 @@ public class ItemPickerScreen extends Screen {
 
         if (hovered != null) {
             boolean isSelected = selectedIds.contains(hovered.id());
+            Component statusLine;
+            if (isSelected) {
+                statusLine = Component.translatable("gui.maidoverdrive.picker.tooltip.selected")
+                        .withStyle(ChatFormatting.GREEN);
+            } else if (atLimit) {
+                statusLine = Component.translatable("gui.maidoverdrive.picker.tooltip.limit_reached")
+                        .withStyle(ChatFormatting.RED);
+            } else {
+                statusLine = Component.translatable("gui.maidoverdrive.picker.tooltip.unselected")
+                        .withStyle(ChatFormatting.YELLOW);
+            }
             List<Component> tip = List.of(
                     Component.literal(hovered.displayName()).withStyle(ChatFormatting.WHITE),
                     Component.literal(hovered.id()).withStyle(ChatFormatting.GRAY),
-                    Component.translatable(isSelected
-                            ? "gui.maidoverdrive.picker.tooltip.selected"
-                            : "gui.maidoverdrive.picker.tooltip.unselected")
-                            .withStyle(isSelected ? ChatFormatting.GREEN : ChatFormatting.YELLOW)
+                    statusLine
             );
             graphics.renderComponentTooltip(this.font, tip, mouseX, mouseY);
         }
@@ -315,19 +346,20 @@ public class ItemPickerScreen extends Screen {
     private void toggleItem(String id) {
         if (selectedIds.contains(id)) {
             selectedIds.remove(id);
+            dirty = true;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        } else if (selectedIds.size() >= maxSelections) {
+            // Do not silently evict an existing selection; notify audibly instead
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.VILLAGER_NO, 1.0F, 0.5F));
+            return;
         } else {
-            if (selectedIds.size() >= maxSelections) {
-                Iterator<String> it = selectedIds.iterator();
-                if (it.hasNext()) {
-                    it.next();
-                    it.remove();
-                }
-            }
             selectedIds.add(id);
+            dirty = true;
+            Minecraft.getInstance().getSoundManager().play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         }
-        commitSelection();
-        Minecraft.getInstance().getSoundManager().play(
-                SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         if (selectedOnly) {
             refreshFiltered();
         } else {
@@ -337,10 +369,14 @@ public class ItemPickerScreen extends Screen {
 
     private void commitSelection() {
         onUpdate.accept(new ArrayList<>(selectedIds));
+        dirty = false;
     }
 
     @Override
     public void onClose() {
+        if (dirty) {
+            commitSelection();
+        }
         Minecraft.getInstance().setScreen(this.parent);
     }
 

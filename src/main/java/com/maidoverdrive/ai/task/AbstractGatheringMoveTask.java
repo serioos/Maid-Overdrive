@@ -9,12 +9,14 @@ import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.BlockPosTracker;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.WalkTarget;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -24,17 +26,16 @@ import org.jetbrains.annotations.Nullable;
  * Shared base for gathering move tasks (Miner, Shoveler, Lumberjack).
  *
  * Ensures maids respect their configured Home Mode work radius, pause gathering when their
- * inventory is full, and only target blocks that are:
- * 1. Exposed (not completely buried inside solid blocks).
- * 2. Reachable from a real walkable floor tile within comfortable reach
- *    (up to 3 blocks above feet and 1 block below feet, never standing directly on top of the target).
- * 3. Actually in unobstructed line of sight from that stand position via ClipContext raycast.
+ * inventory is full, never trigger synchronous chunk loads across unloaded boundaries, and
+ * only target blocks that are exposed, reachable, and in unobstructed line of sight.
  */
 public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     protected final float moveSpeed;
     protected final double reachDistance;
     @Nullable
     private BlockPos lastWorkPos;
+    @Nullable
+    private ResourceKey<Level> lastWorkDim;
 
     protected AbstractGatheringMoveTask(float movementSpeed, double reachDistance) {
         super(movementSpeed, MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get());
@@ -83,6 +84,11 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     }
 
     protected void searchForReachableBlock(ServerLevel worldIn, EntityMaid maid) {
+        if (this.lastWorkDim != null && !this.lastWorkDim.equals(worldIn.dimension())) {
+            this.lastWorkPos = null;
+        }
+        this.lastWorkDim = worldIn.dimension();
+
         MaidPathFindingBFS pathFinding = this.getOrCreateArrivalMap(worldIn, maid);
         beforeSearch(worldIn, maid);
         try {
@@ -97,6 +103,9 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                     for (int x = 0; x <= r; x = x > 0 ? -x : 1 - x) {
                         for (int z = x < r && x > -r ? r : 0; z <= r; z = z > 0 ? -z : 1 - z) {
                             cursor.setWithOffset(origin, x, y, z);
+                            if (!worldIn.isLoaded(cursor)) {
+                                continue;
+                            }
                             if (!BlockFilterHelper.isWithinWorkArea(maid, cursor)) {
                                 continue;
                             }
@@ -112,7 +121,6 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                             BlockPos standPos = findReachableStandPos(worldIn, maid, pathFinding, cursor, standCursor);
                             if (standPos != null) {
                                 BlockPos targetImmutable = cursor.immutable();
-                                // closeEnoughDist = 0 so the maid walks all the way to standPos instead of stopping short
                                 maid.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
                                         new WalkTarget(standPos, this.moveSpeed, 0));
                                 maid.getBrain().setMemory(MemoryModuleType.LOOK_TARGET,
@@ -131,6 +139,8 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                 }
             }
             this.lastWorkPos = null;
+            // Apply idle backoff on empty scans so idle maids don't spam full-volume scans
+            this.setNextCheckTickCount(30);
         } finally {
             afterSearch();
             this.clearCurrentArrivalMap(pathFinding);
@@ -166,6 +176,9 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     private boolean hasExposedFace(ServerLevel level, BlockPos targetPos, BlockPos.MutableBlockPos scratch) {
         for (Direction dir : Direction.values()) {
             scratch.setWithOffset(targetPos, dir);
+            if (!level.isLoaded(scratch)) {
+                continue;
+            }
             if (!level.getBlockState(scratch).isCollisionShapeFullBlock(level, scratch)) {
                 return true;
             }
@@ -174,16 +187,24 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     }
 
     /**
-     * Verifies that a block can actually be seen (unobstructed by other solid blocks) from
-     * the maid's eye position when standing at standPos.
+     * Public line-of-sight check from the maid's current eye position to targetPos,
+     * used by break/dig tasks to prevent breaking blocks straight through solid walls.
      */
-    private boolean hasLineOfSight(ServerLevel level, EntityMaid maid, BlockPos standPos, BlockPos targetPos,
-                                   BlockPos.MutableBlockPos scratch) {
-        double eyeX = standPos.getX() + 0.5D;
-        double eyeY = standPos.getY() + maid.getEyeHeight();
-        double eyeZ = standPos.getZ() + 0.5D;
-        Vec3 eyePos = new Vec3(eyeX, eyeY, eyeZ);
+    public static boolean hasDirectLineOfSight(ServerLevel level, EntityMaid maid, BlockPos targetPos) {
+        if (!level.isLoaded(targetPos)) {
+            return false;
+        }
+        return hasLineOfSightFromEye(level, maid, maid.getEyePosition(), targetPos, new BlockPos.MutableBlockPos());
+    }
 
+    private boolean hasLineOfSight(ServerLevel level, EntityMaid maid, int sx, int sy, int sz,
+                                   BlockPos targetPos, BlockPos.MutableBlockPos scratch) {
+        Vec3 eyePos = new Vec3(sx + 0.5D, sy + maid.getEyeHeight(), sz + 0.5D);
+        return hasLineOfSightFromEye(level, maid, eyePos, targetPos, scratch);
+    }
+
+    private static boolean hasLineOfSightFromEye(ServerLevel level, EntityMaid maid, Vec3 eyePos,
+                                                 BlockPos targetPos, BlockPos.MutableBlockPos scratch) {
         // 1. Direct ray to block center
         Vec3 center = Vec3.atCenterOf(targetPos);
         if (canHitTarget(level, maid, eyePos, center, targetPos)) {
@@ -192,14 +213,14 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
 
         // 2. Ray to any exposed face facing toward the maid (handles edges/ledges/ceilings cleanly)
         for (Direction dir : Direction.values()) {
-            double dot = (eyeX - center.x) * dir.getStepX()
-                    + (eyeY - center.y) * dir.getStepY()
-                    + (eyeZ - center.z) * dir.getStepZ();
+            double dot = (eyePos.x - center.x) * dir.getStepX()
+                    + (eyePos.y - center.y) * dir.getStepY()
+                    + (eyePos.z - center.z) * dir.getStepZ();
             if (dot <= 0.0D) {
                 continue;
             }
             scratch.setWithOffset(targetPos, dir);
-            if (level.getBlockState(scratch).isCollisionShapeFullBlock(level, scratch)) {
+            if (!level.isLoaded(scratch) || level.getBlockState(scratch).isCollisionShapeFullBlock(level, scratch)) {
                 continue;
             }
             Vec3 facePoint = new Vec3(
@@ -214,13 +235,12 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
         return false;
     }
 
-    private boolean canHitTarget(ServerLevel level, EntityMaid maid, Vec3 from, Vec3 to, BlockPos targetPos) {
+    private static boolean canHitTarget(ServerLevel level, EntityMaid maid, Vec3 from, Vec3 to, BlockPos targetPos) {
         BlockHitResult hit = level.clip(new ClipContext(
                 from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, maid));
         if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(targetPos)) {
             return true;
         }
-        // Handle targets with empty collision shapes (e.g. 1-layer snow)
         if (hit.getType() == HitResult.Type.MISS
                 && level.getBlockState(targetPos).getCollisionShape(level, targetPos).isEmpty()) {
             return true;
@@ -229,9 +249,8 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     }
 
     private boolean isValidStandTile(ServerLevel level, int x, int y, int z, BlockPos.MutableBlockPos scratch) {
-        // Feet and head must be passable, and the block below must have solid support
         scratch.set(x, y, z);
-        if (!level.getBlockState(scratch).getCollisionShape(level, scratch).isEmpty()) {
+        if (!level.isLoaded(scratch) || !level.getBlockState(scratch).getCollisionShape(level, scratch).isEmpty()) {
             return false;
         }
         scratch.set(x, y + 1, z);
@@ -242,28 +261,22 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
         return !level.getBlockState(scratch).getCollisionShape(level, scratch).isEmpty();
     }
 
-    /**
-     * Finds the closest real walkable stand position from which the maid can comfortably reach
-     * AND directly see targetPos. Allows vertical offset dy in {0, -1, +1, -2, -3} so maids can
-     * reach blocks 1 below feet, at feet/eye level, right above their head (2 above feet), and
-     * up to 3 blocks above where they are standing.
-     */
     @Nullable
     protected BlockPos findReachableStandPos(ServerLevel level, EntityMaid maid,
                                              MaidPathFindingBFS pathFinding,
                                              BlockPos targetPos,
                                              BlockPos.MutableBlockPos scratch) {
-        // Leave a 1.0-block safety margin inside reachDistance so arrival always triggers breaking
         double maxStandReach = Math.max(2.5D, this.reachDistance - 1.0D);
         double maxReachSq = maxStandReach * maxStandReach;
         double eyeHeight = maid.getEyeHeight();
         BlockPos maidPos = maid.blockPosition();
+        int mx = maidPos.getX();
+        int my = maidPos.getY();
+        int mz = maidPos.getZ();
         int tx = targetPos.getX();
         int ty = targetPos.getY();
         int tz = targetPos.getZ();
 
-        // Allow blocks at feet (dy=0), eye/head (dy=-1), 1 below feet (dy=+1),
-        // 2 above feet / right above head (dy=-2), and 3 above feet (dy=-3).
         int[] dyOrder = {0, -1, 1, -2, -3};
         BlockPos best = null;
         double bestDistSq = Double.MAX_VALUE;
@@ -281,7 +294,6 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                     if (dx == 0 && dy == 0 && dz == 0) {
                         continue;
                     }
-                    // Never choose to stand directly on top of the block we are about to mine/dig
                     if (dx == 0 && dy == 1 && dz == 0) {
                         continue;
                     }
@@ -291,7 +303,17 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                     }
                     int sx = tx + dx;
                     int sz = tz + dz;
-                    boolean isCurrentPos = (sx == maidPos.getX() && sy == maidPos.getY() && sz == maidPos.getZ());
+
+                    // Fast integer distance check BEFORE pathfinding, raycasting, or BlockPos allocation
+                    double dmx = sx - mx;
+                    double dmy = sy - my;
+                    double dmz = sz - mz;
+                    double maidDistSq = dmx * dmx + dmy * dmy + dmz * dmz;
+                    if (maidDistSq >= bestDistSq) {
+                        continue;
+                    }
+
+                    boolean isCurrentPos = (sx == mx && sy == my && sz == mz);
                     if (!isCurrentPos) {
                         if (!isValidStandTile(level, sx, sy, sz, scratch)) {
                             continue;
@@ -301,18 +323,14 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                             continue;
                         }
                     }
-                    BlockPos candidateWalkPos = new BlockPos(sx, sy, sz);
-                    if (!hasLineOfSight(level, maid, candidateWalkPos, targetPos, scratch)) {
+                    if (!hasLineOfSight(level, maid, sx, sy, sz, targetPos, scratch)) {
                         continue;
                     }
 
-                    double maidDistSq = candidateWalkPos.distSqr(maidPos);
-                    if (maidDistSq < bestDistSq) {
-                        bestDistSq = maidDistSq;
-                        best = candidateWalkPos;
-                        if (maidDistSq <= 1.0D) {
-                            return best;
-                        }
+                    bestDistSq = maidDistSq;
+                    best = new BlockPos(sx, sy, sz);
+                    if (maidDistSq <= 1.0D) {
+                        return best;
                     }
                 }
             }

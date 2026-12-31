@@ -29,7 +29,8 @@ public abstract class MixinMaidMoveToBlockTask extends MaidCheckRateTask {
             return;
         }
         if (maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get())) {
-            this.setNextCheckTickCount(MaidOverdriveConfig.AI_ACTIVE_RECHECK_TICKS.get());
+            int exactTicks = Math.max(1, MaidOverdriveConfig.AI_ACTIVE_RECHECK_TICKS.get());
+            ((MaidCheckRateTaskAccessor) this).maidoverdrive$setNextCheckTickCountRaw(exactTicks);
         }
     }
 }

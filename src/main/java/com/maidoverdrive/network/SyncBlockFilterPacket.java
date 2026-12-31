@@ -1,16 +1,21 @@
 package com.maidoverdrive.network;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.BlockFilterData.RancherConfig;
 import com.maidoverdrive.data.BlockFilterData.SorterOutputEntry;
 import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
+import com.maidoverdrive.gui.BlockFilterConfigContainer;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.network.NetworkEvent;
 
 import java.util.*;
@@ -18,11 +23,14 @@ import java.util.function.Supplier;
 
 /**
  * Sent from the client Task Config GUI / Block Picker to update a maid's BlockFilterData on the server.
- * Symmetric encode/decode limits guarantee large Select All lists never corrupt the packet buffer.
+ * Enforces strict decode bounds, ownership + distance/menu checks, coordinate sanity, and server config limits.
  */
 public class SyncBlockFilterPacket {
     private static final int MAX_PROFILES = 32;
-    private static final int MAX_ENTRIES_PER_LIST = 4096;
+    private static final int MAX_ENTRIES_PER_LIST = 2048;
+    private static final int MAX_TOTAL_ENTRIES = 4096;
+    private static final double MAX_SYNC_DISTANCE_SQ = 16.0D * 16.0D;
+    private static final double MAX_BIND_COORD_DISTANCE_SQ = 512.0D * 512.0D;
 
     private final int maidEntityId;
     private final BlockFilterData data;
@@ -40,6 +48,7 @@ public class SyncBlockFilterPacket {
         int mapCount = Math.min(profiles.size(), MAX_PROFILES);
         buf.writeVarInt(mapCount);
         int written = 0;
+        int remainingBudget = MAX_TOTAL_ENTRIES;
         for (Map.Entry<String, TaskFilterProfile> e : profiles.entrySet()) {
             if (written++ >= mapCount) break;
             buf.writeUtf(e.getKey(), 128);
@@ -47,8 +56,12 @@ public class SyncBlockFilterPacket {
             buf.writeBoolean(p.isWhitelist());
             buf.writeBoolean(p.isVeinMode());
             buf.writeBoolean(p.isAutoReplant());
-            writeStringList(buf, p.getWhitelistEntries(), MAX_ENTRIES_PER_LIST);
-            writeStringList(buf, p.getBlacklistEntries(), MAX_ENTRIES_PER_LIST);
+            int wlLimit = Math.min(MAX_ENTRIES_PER_LIST, remainingBudget);
+            int wlWritten = writeStringList(buf, p.getWhitelistEntries(), wlLimit);
+            remainingBudget = Math.max(0, remainingBudget - wlWritten);
+            int blLimit = Math.min(MAX_ENTRIES_PER_LIST, remainingBudget);
+            int blWritten = writeStringList(buf, p.getBlacklistEntries(), blLimit);
+            remainingBudget = Math.max(0, remainingBudget - blWritten);
         }
 
         buf.writeOptional(d.getLinkedChest(), FriendlyByteBuf::writeBlockPos);
@@ -90,19 +103,28 @@ public class SyncBlockFilterPacket {
         writeStringList(buf, d.getTraderTargets(), BlockFilterData.MAX_TRADER_TARGETS);
     }
 
-    private static void writeStringList(FriendlyByteBuf buf, List<String> list, int limit) {
-        int count = Math.min(list.size(), limit);
+    private static int writeStringList(FriendlyByteBuf buf, List<String> list, int limit) {
+        int count = Math.min(list.size(), Math.max(0, limit));
         buf.writeVarInt(count);
         for (int i = 0; i < count; i++) {
             buf.writeUtf(list.get(i), 128);
         }
+        return count;
     }
 
-    private static List<String> readStringList(FriendlyByteBuf buf, int limit) {
+    private static List<String> readStringList(FriendlyByteBuf buf, int limit, int[] remainingTotal) {
         int size = buf.readVarInt();
-        int safeSize = Math.max(0, Math.min(size, limit));
-        List<String> list = new ArrayList<>(safeSize);
-        for (int i = 0; i < safeSize; i++) {
+        if (size < 0 || size > limit) {
+            throw new DecoderException("List size " + size + " exceeds limit " + limit);
+        }
+        if (remainingTotal != null) {
+            if (size > remainingTotal[0]) {
+                throw new DecoderException("Total filter entry count exceeds packet budget " + MAX_TOTAL_ENTRIES);
+            }
+            remainingTotal[0] -= size;
+        }
+        List<String> list = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) {
             list.add(buf.readUtf(128));
         }
         return list;
@@ -110,15 +132,19 @@ public class SyncBlockFilterPacket {
 
     public static SyncBlockFilterPacket decode(FriendlyByteBuf buf) {
         int id = buf.readInt();
-        int mapSize = Math.max(0, Math.min(buf.readVarInt(), MAX_PROFILES));
+        int mapSize = buf.readVarInt();
+        if (mapSize < 0 || mapSize > MAX_PROFILES) {
+            throw new DecoderException("Profile map size " + mapSize + " exceeds limit " + MAX_PROFILES);
+        }
+        int[] remainingTotal = new int[]{MAX_TOTAL_ENTRIES};
         Map<String, TaskFilterProfile> profiles = new LinkedHashMap<>(mapSize);
         for (int i = 0; i < mapSize; i++) {
             String key = buf.readUtf(128);
             boolean wl = buf.readBoolean();
             boolean vein = buf.readBoolean();
             boolean replant = buf.readBoolean();
-            List<String> wlEntries = readStringList(buf, MAX_ENTRIES_PER_LIST);
-            List<String> blEntries = readStringList(buf, MAX_ENTRIES_PER_LIST);
+            List<String> wlEntries = readStringList(buf, MAX_ENTRIES_PER_LIST, remainingTotal);
+            List<String> blEntries = readStringList(buf, MAX_ENTRIES_PER_LIST, remainingTotal);
             profiles.put(key, new TaskFilterProfile(wl, vein, replant, wlEntries, blEntries));
         }
 
@@ -143,7 +169,10 @@ public class SyncBlockFilterPacket {
         boolean milkCows = buf.readBoolean();
         RancherConfig rc = new RancherConfig(mobCap, keepCount, butcherMode, shearSheep, milkCows);
 
-        int outSize = Math.max(0, Math.min(buf.readVarInt(), BlockFilterData.MAX_SORTER_OUTPUTS));
+        int outSize = buf.readVarInt();
+        if (outSize < 0 || outSize > BlockFilterData.MAX_SORTER_OUTPUTS) {
+            throw new DecoderException("Sorter output count " + outSize + " exceeds limit " + BlockFilterData.MAX_SORTER_OUTPUTS);
+        }
         List<SorterOutputEntry> outputs = new ArrayList<>(outSize);
         for (int i = 0; i < outSize; i++) {
             BlockPos pos = buf.readBlockPos();
@@ -151,8 +180,8 @@ public class SyncBlockFilterPacket {
             outputs.add(new SorterOutputEntry(pos, filter));
         }
 
-        List<String> crafterRecipes = readStringList(buf, BlockFilterData.MAX_CRAFTER_RECIPES);
-        List<String> traderTargets = readStringList(buf, BlockFilterData.MAX_TRADER_TARGETS);
+        List<String> crafterRecipes = readStringList(buf, BlockFilterData.MAX_CRAFTER_RECIPES, null);
+        List<String> traderTargets = readStringList(buf, BlockFilterData.MAX_TRADER_TARGETS, null);
 
         BlockFilterData data = new BlockFilterData(
                 profiles, chest, autoDeposit, workRadius,
@@ -170,14 +199,84 @@ public class SyncBlockFilterPacket {
                 return;
             }
             Entity entity = sender.level().getEntity(msg.maidEntityId);
-            if (entity instanceof EntityMaid maid && maid.isOwnedBy(sender)) {
-                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, msg.data);
-                if (maid.isHomeModeEnable() && maid.hasRestriction()) {
-                    int targetRadius = msg.data.getWorkRadius() > 0 ? msg.data.getWorkRadius() : 16;
-                    maid.restrictTo(maid.getRestrictCenter(), targetRadius);
-                }
+            if (!(entity instanceof EntityMaid maid) || !maid.isOwnedBy(sender)) {
+                return;
+            }
+            boolean hasOpenMenu = sender.containerMenu instanceof BlockFilterConfigContainer c
+                    && c.getMaid() == maid;
+            if (!hasOpenMenu && sender.distanceToSqr(maid) > MAX_SYNC_DISTANCE_SQ) {
+                return;
+            }
+
+            BlockFilterData sanitized = sanitizeForServer(maid, msg.data);
+            maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, sanitized);
+            if (maid.isHomeModeEnable() && maid.hasRestriction() && sanitized.getWorkRadius() > 0) {
+                maid.restrictTo(maid.getRestrictCenter(), sanitized.getWorkRadius());
             }
         });
         ctx.setPacketHandled(true);
+    }
+
+    private static BlockFilterData sanitizeForServer(EntityMaid maid, BlockFilterData raw) {
+        Level level = maid.level();
+        BlockPos maidPos = maid.blockPosition();
+
+        // Keep only valid ResourceLocation profile keys
+        Map<String, TaskFilterProfile> validProfiles = new LinkedHashMap<>();
+        for (Map.Entry<String, TaskFilterProfile> e : raw.getProfiles().entrySet()) {
+            if (ResourceLocation.tryParse(e.getKey()) != null) {
+                validProfiles.put(e.getKey(), e.getValue());
+            }
+        }
+
+        Optional<BlockPos> chest = validatePos(level, maidPos, raw.getLinkedChest());
+        Optional<BlockPos> overflow = validatePos(level, maidPos, raw.getOverflowChest());
+
+        StripMinerConfig rawSm = raw.getStripMinerConfig();
+        Optional<BlockPos> c1 = validatePos(level, maidPos, rawSm.corner1());
+        Optional<BlockPos> c2 = validatePos(level, maidPos, rawSm.corner2());
+        StripMinerConfig sm = new StripMinerConfig(c1, c2, rawSm.tunnelDirection(), rawSm.bridgeHazards(),
+                rawSm.quarryMode() && c1.isPresent() && c2.isPresent());
+
+        int maxSorterOutputs = Math.max(1, MaidOverdriveConfig.SORTER_MAX_OUTPUT_CHESTS.get());
+        List<SorterOutputEntry> validOutputs = new ArrayList<>();
+        for (SorterOutputEntry entry : raw.getSorterOutputs()) {
+            if (validOutputs.size() >= maxSorterOutputs) break;
+            if (isValidPos(level, maidPos, entry.pos())) {
+                validOutputs.add(entry);
+            }
+        }
+
+        int maxCrafterRecipes = Math.max(1, MaidOverdriveConfig.CRAFTER_MAX_RECIPES.get());
+        List<String> rawRecipes = raw.getCrafterRecipes();
+        List<String> clampedRecipes = rawRecipes.size() > maxCrafterRecipes
+                ? new ArrayList<>(rawRecipes.subList(0, maxCrafterRecipes))
+                : rawRecipes;
+
+        return new BlockFilterData(
+                validProfiles,
+                chest,
+                raw.isAutoDeposit(),
+                raw.getWorkRadius(),
+                overflow,
+                raw.isUseAdjacentOverflow(),
+                sm,
+                raw.getRancherConfig(),
+                validOutputs,
+                clampedRecipes,
+                raw.getTraderTargets()
+        );
+    }
+
+    private static Optional<BlockPos> validatePos(Level level, BlockPos maidPos, Optional<BlockPos> posOpt) {
+        return posOpt.filter(p -> isValidPos(level, maidPos, p));
+    }
+
+    private static boolean isValidPos(Level level, BlockPos maidPos, BlockPos pos) {
+        if (pos == null) return false;
+        if (pos.getY() < level.getMinBuildHeight() || pos.getY() > level.getMaxBuildHeight()) {
+            return false;
+        }
+        return pos.distSqr(maidPos) <= MAX_BIND_COORD_DISTANCE_SQ;
     }
 }

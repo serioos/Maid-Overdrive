@@ -32,7 +32,7 @@ import java.util.*;
  * Villager Trader AI:
  * Pulls payment items from her linked chest, walks to nearby Villagers offering any of the
  * maid's configured desired trades, executes the trade cleanly, and places the bought items
- * directly into the chest touching her linked chest (with overflow support).
+ * directly into her linked overflow/output chest or the chest touching her linked chest.
  */
 public class MaidTraderTask extends Behavior<EntityMaid> {
     private Villager targetVillager = null;
@@ -72,8 +72,9 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
             MaidStatusTracker.setStatus(maid, MaidStatus.NO_CHEST);
             return false;
         }
-        BlockPos outPos = MaidChestHelper.findAdjacentOutputChest(level, inPos)
-                .or(data::getOverflowChest)
+        BlockPos outPos = data.getOverflowChest()
+                .filter(p -> MaidChestHelper.getItemHandler(level, p).isPresent())
+                .or(() -> MaidChestHelper.findAdjacentOutputChest(level, inPos))
                 .orElse(inPos);
 
         IItemHandler inHandler = inHandlerOpt.get();
@@ -88,12 +89,13 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
         AABB box = new AABB(center).inflate(radius, 6.0D, radius);
         List<Villager> villagers = level.getEntitiesOfClass(Villager.class, box,
-                v -> v.isAlive() && !v.isBaby() && !v.isSleeping());
+                v -> v.isAlive() && !v.isBaby() && !v.isSleeping() && !v.isTrading());
 
         Villager bestVillager = null;
         double bestDist = Double.MAX_VALUE;
+        boolean[] sawChestFull = new boolean[]{false};
         for (Villager v : villagers) {
-            if (findExecutableOffer(level, maid, v, inHandler, outPos, targetSet) != null) {
+            if (findExecutableOffer(level, maid, v, inHandler, outPos, targetSet, sawChestFull) != null) {
                 double d = maid.distanceToSqr(v);
                 if (d < bestDist) {
                     bestDist = d;
@@ -109,6 +111,9 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
             MaidStatusTracker.clearStatus(maid);
             return true;
         }
+        if (sawChestFull[0]) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
+        }
         return false;
     }
 
@@ -121,13 +126,14 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return targetVillager != null && targetVillager.isAlive()
-                && inputChestPos != null && outputChestPos != null;
+        return targetVillager != null && targetVillager.isAlive() && !targetVillager.isTrading()
+                && inputChestPos != null && outputChestPos != null
+                && level.isLoaded(inputChestPos) && level.isLoaded(outputChestPos);
     }
 
     @Override
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetVillager == null || !targetVillager.isAlive()) {
+        if (targetVillager == null || !targetVillager.isAlive() || targetVillager.isTrading()) {
             finish(maid);
             return;
         }
@@ -156,6 +162,7 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
     }
 
     private void performTrades(ServerLevel level, EntityMaid maid, Villager villager) {
+        if (villager.isTrading()) return;
         Optional<IItemHandler> inOpt = MaidChestHelper.getItemHandler(level, inputChestPos);
         if (inOpt.isEmpty()) return;
         IItemHandler inHandler = inOpt.get();
@@ -170,26 +177,28 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
 
         int maxTrades = MaidOverdriveConfig.TRADER_MAX_TRADES_PER_CYCLE.get();
         int completed = 0;
+        boolean[] sawChestFull = new boolean[]{false};
 
         for (int t = 0; t < maxTrades; t++) {
-            MerchantOffer offer = findExecutableOffer(level, maid, villager, inHandler, outputChestPos, targetSet);
+            if (villager.isTrading()) break;
+            MerchantOffer offer = findExecutableOffer(level, maid, villager, inHandler, outputChestPos, targetSet, sawChestFull);
             if (offer == null) break;
 
             ItemStack costA = offer.getCostA();
             ItemStack costB = offer.getCostB();
             ItemStack result = offer.getResult().copy();
 
-            if (!consumePayment(inHandler, costA, costB)) {
+            if (!consumePayment(inHandler, maid, costA, costB)) {
                 break;
             }
 
             // notifyTrade increments offer uses, grants villager XP, and handles restock/level-up
             villager.notifyTrade(offer);
 
-            // Deposit bought item directly into the chest touching the linked chest (zero ground drops!)
+            // Deposit bought item directly into output chest (falling back to maid/drop if full)
             ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, result);
             if (!rem.isEmpty()) {
-                MaidInventoryHelper.giveToMaid(maid, rem);
+                MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
             }
             completed++;
         }
@@ -198,11 +207,14 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
             maid.swing(InteractionHand.MAIN_HAND);
             villager.playSound(SoundEvents.VILLAGER_YES, 0.8f, 1.0f);
             MaidStatusTracker.clearStatus(maid);
+        } else if (sawChestFull[0]) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
         }
     }
 
     private MerchantOffer findExecutableOffer(ServerLevel level, EntityMaid maid, Villager villager,
-                                              IItemHandler inHandler, BlockPos outPos, Set<String> targetSet) {
+                                              IItemHandler inHandler, BlockPos outPos, Set<String> targetSet,
+                                              boolean[] sawChestFull) {
         for (MerchantOffer offer : villager.getOffers()) {
             if (offer.isOutOfStock()) continue;
             ItemStack result = offer.getResult();
@@ -211,12 +223,19 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
             if (key == null || !targetSet.contains(key.toString().toLowerCase(Locale.ROOT))) continue;
             if (!hasPayment(inHandler, offer.getCostA(), offer.getCostB())) continue;
             if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outPos, result)) {
-                MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
+                sawChestFull[0] = true;
                 continue;
             }
             return offer;
         }
         return null;
+    }
+
+    private static boolean matchesPaymentItem(ItemStack candidate, ItemStack required) {
+        if (required.hasTag()) {
+            return ItemStack.isSameItemSameTags(candidate, required);
+        }
+        return ItemStack.isSameItem(candidate, required);
     }
 
     private boolean hasPayment(IItemHandler chest, ItemStack costA, ItemStack costB) {
@@ -229,10 +248,10 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         for (int i = 0; i < chest.getSlots(); i++) {
             ItemStack s = chest.getStackInSlot(i);
             if (s.isEmpty()) continue;
-            if (!costA.isEmpty() && ItemStack.isSameItem(s, costA)) {
+            if (!costA.isEmpty() && matchesPaymentItem(s, costA)) {
                 countA += s.getCount();
             }
-            if (!sameItem && !costB.isEmpty() && ItemStack.isSameItem(s, costB)) {
+            if (!sameItem && !costB.isEmpty() && matchesPaymentItem(s, costB)) {
                 countB += s.getCount();
             }
         }
@@ -242,14 +261,14 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         return countA >= needA && countB >= needB;
     }
 
-    private boolean consumePayment(IItemHandler chest, ItemStack costA, ItemStack costB) {
+    private boolean consumePayment(IItemHandler chest, EntityMaid maid, ItemStack costA, ItemStack costB) {
         List<ItemStack> taken = new ArrayList<>();
         if (!costA.isEmpty() && !extractExact(chest, costA, taken)) {
-            rollback(chest, taken);
+            rollback(chest, maid, taken);
             return false;
         }
         if (!costB.isEmpty() && !extractExact(chest, costB, taken)) {
-            rollback(chest, taken);
+            rollback(chest, maid, taken);
             return false;
         }
         return true;
@@ -259,7 +278,7 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         int remaining = required.getCount();
         for (int i = 0; i < chest.getSlots() && remaining > 0; i++) {
             ItemStack s = chest.getStackInSlot(i);
-            if (!s.isEmpty() && ItemStack.isSameItem(s, required)) {
+            if (!s.isEmpty() && matchesPaymentItem(s, required)) {
                 ItemStack ext = chest.extractItem(i, Math.min(remaining, s.getCount()), false);
                 if (!ext.isEmpty()) {
                     taken.add(ext);
@@ -270,9 +289,13 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         return remaining <= 0;
     }
 
-    private void rollback(IItemHandler chest, List<ItemStack> taken) {
+    private void rollback(IItemHandler chest, EntityMaid maid, List<ItemStack> taken) {
         for (ItemStack s : taken) {
-            ItemHandlerHelper.insertItemStacked(chest, s, false);
+            if (s.isEmpty()) continue;
+            ItemStack rem = ItemHandlerHelper.insertItemStacked(chest, s, false);
+            if (!rem.isEmpty()) {
+                MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
+            }
         }
     }
 }

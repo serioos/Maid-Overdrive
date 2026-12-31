@@ -1,8 +1,10 @@
 package com.maidoverdrive.mixin;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.task.TaskChef;
-import net.minecraft.world.Containers;
+import com.maidoverdrive.util.BlockFilterHelper;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.CampfireBlockEntity;
@@ -10,7 +12,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraftforge.items.ItemHandlerHelper;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.ModifyArgs;
+import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 import java.util.Comparator;
 import java.util.List;
@@ -18,40 +21,54 @@ import java.util.List;
 /**
  * Transfers finished campfire food directly into a nearby Chef maid's inventory
  * instead of popping it off as a ground item entity (falling back to normal drops
- * if no Chef maid is nearby or if her inventory is full).
+ * if direct drop capture is disabled, no Chef maid covers this campfire in her work area,
+ * or her inventory is full). Uses @ModifyArgs instead of @Redirect for multi-mod compatibility.
  */
 @Mixin(CampfireBlockEntity.class)
 public abstract class MixinCampfireBlockEntity {
 
-    @Redirect(
+    @ModifyArgs(
             method = "cookTick",
             at = @At(
                     value = "INVOKE",
                     target = "Lnet/minecraft/world/Containers;dropItemStack(Lnet/minecraft/world/level/Level;DDDLnet/minecraft/world/item/ItemStack;)V"
             )
     )
-    private static void maidoverdrive$deliverCookedFoodToChefMaid(Level level, double x, double y, double z, ItemStack cooked) {
-        if (!level.isClientSide && !cooked.isEmpty()) {
-            AABB searchBox = new AABB(x - 24.0D, y - 8.0D, z - 24.0D, x + 25.0D, y + 9.0D, z + 25.0D);
-            List<EntityMaid> chefs = level.getEntitiesOfClass(EntityMaid.class, searchBox,
-                    maid -> maid.isAlive()
-                            && !maid.isInSittingPose()
-                            && maid.getTask() instanceof TaskChef);
-            if (!chefs.isEmpty()) {
-                chefs.sort(Comparator.comparingDouble(m -> m.distanceToSqr(x + 0.5D, y + 0.5D, z + 0.5D)));
-                ItemStack remaining = cooked.copy();
-                for (EntityMaid chef : chefs) {
-                    remaining = ItemHandlerHelper.insertItemStacked(chef.getAvailableBackpackInv(), remaining, false);
-                    if (remaining.isEmpty()) {
-                        return;
-                    }
-                }
-                if (remaining.getCount() < cooked.getCount()) {
-                    Containers.dropItemStack(level, x, y, z, remaining);
-                    return;
-                }
+    private static void maidoverdrive$deliverCookedFoodToChefMaid(Args args) {
+        if (!MaidOverdriveConfig.ENABLE_DIRECT_DROP_CAPTURE.get()) {
+            return;
+        }
+        Level level = args.get(0);
+        double x = args.get(1);
+        double y = args.get(2);
+        double z = args.get(3);
+        ItemStack cooked = args.get(4);
+        if (level == null || level.isClientSide || cooked == null || cooked.isEmpty()) {
+            return;
+        }
+
+        BlockPos campfirePos = BlockPos.containing(x, y, z);
+        AABB searchBox = new AABB(x - 24.0D, y - 8.0D, z - 24.0D, x + 25.0D, y + 9.0D, z + 25.0D);
+        List<EntityMaid> chefs = level.getEntitiesOfClass(EntityMaid.class, searchBox,
+                maid -> maid.isAlive()
+                        && !maid.isInSittingPose()
+                        && maid.getTask() instanceof TaskChef
+                        && BlockFilterHelper.isWithinWorkArea(maid, campfirePos));
+        if (chefs.isEmpty()) {
+            return;
+        }
+
+        chefs.sort(Comparator.comparingDouble(m -> m.distanceToSqr(x + 0.5D, y + 0.5D, z + 0.5D)));
+        ItemStack remaining = cooked.copy();
+        for (EntityMaid chef : chefs) {
+            remaining = ItemHandlerHelper.insertItemStacked(chef.getAvailableBackpackInv(), remaining, false);
+            if (remaining.isEmpty()) {
+                args.set(4, ItemStack.EMPTY);
+                return;
             }
         }
-        Containers.dropItemStack(level, x, y, z, cooked);
+        if (remaining.getCount() < cooked.getCount()) {
+            args.set(4, remaining);
+        }
     }
 }

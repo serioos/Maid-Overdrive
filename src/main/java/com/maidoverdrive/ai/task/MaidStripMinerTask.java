@@ -2,6 +2,7 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.ai.core.MaidSmartDepositBehavior;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
@@ -9,8 +10,10 @@ import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.MaidStatus;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidInventoryHelper;
 import com.maidoverdrive.util.MaidStatusTracker;
 import com.maidoverdrive.util.MaidToolHelper;
+import com.maidoverdrive.util.VeinFinder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -26,8 +29,11 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.TorchBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraftforge.items.IItemHandler;
 
 import java.util.*;
@@ -38,7 +44,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * - Quarry Mode (two corners linked via Binding Wand): systematically excavates the marked 3D area top-down.
  * - 3x3 Tunnel Mode: mines a clean, straight 3x3 strip-mine tunnel in her configured direction,
  *   optionally bridging over lava/cave floor gaps and plugging adjacent lava/water pockets.
- * All broken blocks drop directly into the maid's inventory (never ground entities).
+ * Respects loaded chunk boundaries, fluid hazards, torch protection, deposit pauses, and 3x3 tunnel bounds.
  */
 public class MaidStripMinerTask extends Behavior<EntityMaid> {
     private static final Map<UUID, BlockPos> TUNNEL_ORIGINS = new ConcurrentHashMap<>();
@@ -46,8 +52,11 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
 
     private BlockPos targetBlock = null;
     private BlockPos standTarget = null;
+    private BlockPos currentSliceCenter = null;
     private boolean isBridgePlacement = false;
     private int scanCooldown = 0;
+    private int lastQuarryY = Integer.MAX_VALUE;
+    private int lastTunnelD = 1;
 
     public MaidStripMinerTask() {
         super(ImmutableMap.of(
@@ -59,9 +68,20 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         TUNNEL_ORIGINS.remove(maidId);
     }
 
+    public static void removeMaidOrigin(UUID maidId) {
+        TUNNEL_ORIGINS.remove(maidId);
+    }
+
+    public static void clearAllOrigins() {
+        TUNNEL_ORIGINS.clear();
+    }
+
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         BlockFilterHelper.syncHomeRadius(maid);
+        if (MaidSmartDepositBehavior.shouldPauseForDeposit(maid)) {
+            return false;
+        }
         if (scanCooldown > 0) {
             scanCooldown--;
             return false;
@@ -89,6 +109,7 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
             if (next != null) {
                 this.targetBlock = next;
                 this.standTarget = next;
+                this.currentSliceCenter = null;
                 this.isBridgePlacement = false;
                 MaidStatusTracker.clearStatus(maid);
                 return true;
@@ -98,7 +119,6 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
             return false;
         }
 
-        // 3x3 Strip-Mine Tunnel Mode
         return findNextTunnelAction(level, maid, cfg);
     }
 
@@ -111,7 +131,10 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return targetBlock != null && MaidChestHelper.hasEmptySlot(maid) && MaidToolHelper.hasUsablePickaxe(maid);
+        return targetBlock != null
+                && !MaidSmartDepositBehavior.shouldPauseForDeposit(maid)
+                && MaidChestHelper.hasEmptySlot(maid)
+                && MaidToolHelper.hasUsablePickaxe(maid);
     }
 
     @Override
@@ -128,19 +151,22 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                 BlockFilterData data = BlockFilterHelper.getFilterData(maid);
                 StripMinerConfig cfg = data.getStripMinerConfig();
                 int maxPerCycle = MaidOverdriveConfig.STRIP_MINER_BLOCKS_PER_CYCLE.get();
-                int broken = 0;
+                BlockPos linkedChest = data.getLinkedChest().orElse(null);
+                int broken;
 
                 if (cfg.quarryMode() && cfg.hasMarkedArea()) {
-                    broken = mineQuarryBatch(level, maid, cfg.corner1().get(), cfg.corner2().get(), targetBlock, maxPerCycle);
+                    broken = mineQuarryBatch(level, maid, cfg.corner1().get(), cfg.corner2().get(),
+                            targetBlock, maxPerCycle, linkedChest);
                 } else {
-                    broken = mineSingleOrSlice(level, maid, cfg, targetBlock, maxPerCycle);
+                    broken = mineSingleOrSlice(level, maid, cfg, targetBlock, maxPerCycle, linkedChest);
                 }
-                if (broken == 0 && !level.getBlockState(targetBlock).isAir()) {
+                if (broken == 0 && level.isLoaded(targetBlock) && !level.getBlockState(targetBlock).isAir()) {
                     MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetBlock, gameTime);
                 }
             }
             targetBlock = null;
             standTarget = null;
+            currentSliceCenter = null;
             isBridgePlacement = false;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             scanCooldown = 3;
@@ -151,22 +177,25 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
 
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetBlock != null) {
-            MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetBlock, gameTime);
-        }
+        // Do not unconditionally blacklist targetBlock on normal interruptions (deposit, combat, timeout)
         targetBlock = null;
         standTarget = null;
+        currentSliceCenter = null;
         isBridgePlacement = false;
     }
 
-    private boolean isMineableStripBlock(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        if (!maid.canDestroyBlock(pos)) return false;
+    private boolean isMineableStripBlock(ServerLevel level, EntityMaid maid, BlockPos pos,
+                                         BlockPos.MutableBlockPos fluidScratch) {
+        if (!level.isLoaded(pos) || !maid.canDestroyBlock(pos)) return false;
         BlockState state = level.getBlockState(pos);
         if (state.isAir() || state.getDestroySpeed(level, pos) < 0) return false;
         if (!state.getFluidState().isEmpty()) return false;
         if (state.hasBlockEntity()) return false;
-        // Never break torches we placed
-        if (state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH) || state.is(Blocks.SOUL_TORCH)) return false;
+        // Protect all torch variants (regular, soul, redstone, wall/standing)
+        Block b = state.getBlock();
+        if (b instanceof TorchBlock || b instanceof WallTorchBlock) return false;
+        // Avoid breaching directly into lava or water pockets
+        if (VeinFinder.isAdjacentToHazardFluid(level, pos, fluidScratch)) return false;
         return true;
     }
 
@@ -186,46 +215,57 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         int maxZ = Math.max(c1.getZ(), c2.getZ());
         long gameTime = level.getGameTime();
         BlockPos maidPos = maid.blockPosition();
+        BlockPos underMaid = maidPos.below();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos fluidScratch = new BlockPos.MutableBlockPos();
 
-        // Top-down layer by layer so the maid safely descends with the quarry
-        for (int y = maxY; y >= minY; y--) {
-            BlockPos bestOnLayer = null;
-            double bestDist = Double.MAX_VALUE;
-            for (int x = minX; x <= maxX; x++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    cursor.set(x, y, z);
-                    if (cursor.equals(maidPos.below())) continue;
-                    if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) continue;
-                    if (!isMineableStripBlock(level, maid, cursor)) continue;
-                    double d = cursor.distSqr(maidPos);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        bestOnLayer = cursor.immutable();
+        int startY = Math.min(maxY, Math.max(minY, lastQuarryY));
+        for (int pass = 0; pass < 2; pass++) {
+            int yFrom = (pass == 0) ? startY : maxY;
+            int yTo = (pass == 0) ? minY : startY + 1;
+            for (int y = yFrom; y >= yTo; y--) {
+                BlockPos bestOnLayer = null;
+                double bestDist = Double.MAX_VALUE;
+                for (int x = minX; x <= maxX; x++) {
+                    for (int z = minZ; z <= maxZ; z++) {
+                        cursor.set(x, y, z);
+                        if (cursor.equals(underMaid)) continue;
+                        if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) continue;
+                        if (!isMineableStripBlock(level, maid, cursor, fluidScratch)) continue;
+                        double d = cursor.distSqr(maidPos);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestOnLayer = cursor.immutable();
+                        }
                     }
                 }
-            }
-            if (bestOnLayer != null) {
-                return bestOnLayer;
+                if (bestOnLayer != null) {
+                    lastQuarryY = y;
+                    return bestOnLayer;
+                }
             }
         }
+        lastQuarryY = maxY;
         return null;
     }
 
     private int mineQuarryBatch(ServerLevel level, EntityMaid maid, BlockPos c1, BlockPos c2,
-                                BlockPos firstPos, int maxBlocks) {
+                                BlockPos firstPos, int maxBlocks, BlockPos linkedChest) {
         int minX = Math.min(c1.getX(), c2.getX());
         int maxX = Math.max(c1.getX(), c2.getX());
         int minZ = Math.min(c1.getZ(), c2.getZ());
         int maxZ = Math.max(c1.getZ(), c2.getZ());
         int layerY = firstPos.getY();
         int broken = 0;
+        BlockPos.MutableBlockPos fluidScratch = new BlockPos.MutableBlockPos();
 
-        if (breakOneBlock(level, maid, firstPos)) {
+        if (isMineableStripBlock(level, maid, firstPos, fluidScratch)
+                && breakOneBlock(level, maid, firstPos, linkedChest)) {
             broken++;
         }
         if (broken >= maxBlocks) return broken;
 
+        BlockPos underMaid = maid.blockPosition().below();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int dx = -2; dx <= 2 && broken < maxBlocks; dx++) {
             for (int dz = -2; dz <= 2 && broken < maxBlocks; dz++) {
@@ -234,10 +274,11 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                 int z = firstPos.getZ() + dz;
                 if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
                 cursor.set(x, layerY, z);
-                if (cursor.equals(maid.blockPosition().below())) continue;
+                if (cursor.equals(underMaid)) continue;
                 if (!cursor.closerToCenterThan(maid.getEyePosition(), 4.8D)) continue;
                 if (!MaidChestHelper.hasEmptySlot(maid)) return broken;
-                if (isMineableStripBlock(level, maid, cursor) && breakOneBlock(level, maid, cursor.immutable())) {
+                if (isMineableStripBlock(level, maid, cursor, fluidScratch)
+                        && breakOneBlock(level, maid, cursor.immutable(), linkedChest)) {
                     broken++;
                 }
             }
@@ -246,9 +287,6 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
     }
 
     private boolean findNextTunnelAction(ServerLevel level, EntityMaid maid, StripMinerConfig cfg) {
-        if (TUNNEL_ORIGINS.size() > 128) {
-            TUNNEL_ORIGINS.clear();
-        }
         BlockPos origin = TUNNEL_ORIGINS.computeIfAbsent(maid.getUUID(), id ->
                 maid.hasRestriction() ? maid.getRestrictCenter().immutable() : maid.blockPosition().immutable());
 
@@ -260,84 +298,123 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         boolean plugFluids = MaidOverdriveConfig.STRIP_MINER_PLUG_FLUIDS.get();
         boolean hasFiller = hasFillerBlock(maid);
 
-        for (int d = 1; d <= maxLength; d++) {
-            BlockPos sliceCenter = origin.relative(forward, d);
-            BlockPos prevFloorCenter = origin.relative(forward, Math.max(0, d - 1));
+        BlockPos.MutableBlockPos sliceCursor = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos cellCursor = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos fluidScratch = new BlockPos.MutableBlockPos();
+        int ox = origin.getX();
+        int oy = origin.getY();
+        int oz = origin.getZ();
+        int fx = forward.getStepX();
+        int fz = forward.getStepZ();
+        int rx = right.getStepX();
+        int rz = right.getStepZ();
 
-            // 1. Check floor bridge under this slice (dy = -1, side in {-1, 0, 1})
-            if (bridgeHazards && hasFiller) {
-                for (int side = -1; side <= 1; side++) {
-                    BlockPos floorPos = sliceCenter.relative(right, side).below();
-                    BlockState floorState = level.getBlockState(floorPos);
-                    if ((floorState.isAir() || !floorState.getFluidState().isEmpty())
-                            && !MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, floorPos, gameTime)) {
-                        this.targetBlock = floorPos.immutable();
-                        this.standTarget = prevFloorCenter;
-                        this.isBridgePlacement = true;
-                        MaidStatusTracker.clearStatus(maid);
-                        return true;
+        int startD = Math.max(1, Math.min(lastTunnelD, maxLength));
+        for (int pass = 0; pass < 2; pass++) {
+            int dFrom = (pass == 0) ? startD : 1;
+            int dTo = (pass == 0) ? maxLength : startD - 1;
+            for (int d = dFrom; d <= dTo; d++) {
+                int sx = ox + fx * d;
+                int sz = oz + fz * d;
+                sliceCursor.set(sx, oy, sz);
+                if (!level.isLoaded(sliceCursor)) {
+                    break;
+                }
+                BlockPos prevFloorCenter = new BlockPos(ox + fx * Math.max(0, d - 1), oy, oz + fz * Math.max(0, d - 1));
+
+                // 1. Check floor bridge under this slice (dy = -1, side in {-1, 0, 1})
+                if (bridgeHazards && hasFiller) {
+                    for (int side = -1; side <= 1; side++) {
+                        cellCursor.set(sx + rx * side, oy - 1, sz + rz * side);
+                        if (!level.isLoaded(cellCursor)) continue;
+                        BlockState floorState = level.getBlockState(cellCursor);
+                        if ((floorState.isAir() || !floorState.getFluidState().isEmpty())
+                                && !MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cellCursor, gameTime)) {
+                            this.targetBlock = cellCursor.immutable();
+                            this.standTarget = prevFloorCenter;
+                            this.currentSliceCenter = sliceCursor.immutable();
+                            this.isBridgePlacement = true;
+                            this.lastTunnelD = d;
+                            MaidStatusTracker.clearStatus(maid);
+                            return true;
+                        }
                     }
                 }
-            }
 
-            // 2. Plug lava/water directly exposed on walls or ceiling of this slice
-            if (bridgeHazards && plugFluids && hasFiller) {
-                for (int side = -1; side <= 1; side++) {
-                    for (int dy = 0; dy <= 2; dy++) {
-                        BlockPos cell = sliceCenter.relative(right, side).above(dy);
-                        FluidState fs = level.getFluidState(cell);
-                        if (!fs.isEmpty() && !MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cell, gameTime)) {
-                            this.targetBlock = cell.immutable();
+                // 2. Plug lava/water directly exposed on walls or ceiling of this slice
+                if (bridgeHazards && plugFluids && hasFiller) {
+                    for (int side = -1; side <= 1; side++) {
+                        for (int dy = 0; dy <= 2; dy++) {
+                            cellCursor.set(sx + rx * side, oy + dy, sz + rz * side);
+                            if (!level.isLoaded(cellCursor)) continue;
+                            FluidState fs = level.getFluidState(cellCursor);
+                            if (!fs.isEmpty()
+                                    && !MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cellCursor, gameTime)) {
+                                this.targetBlock = cellCursor.immutable();
+                                this.standTarget = prevFloorCenter;
+                                this.currentSliceCenter = sliceCursor.immutable();
+                                this.isBridgePlacement = true;
+                                this.lastTunnelD = d;
+                                MaidStatusTracker.clearStatus(maid);
+                                return true;
+                            }
+                        }
+                    }
+                }
+
+                // 3. Mine blocks inside the 3x3 cross-section (dy = 2, 1, 0 top-down, side = 0, -1, 1)
+                int[] dyOrder = {2, 1, 0};
+                int[] sideOrder = {0, -1, 1};
+                for (int dy : dyOrder) {
+                    for (int side : sideOrder) {
+                        cellCursor.set(sx + rx * side, oy + dy, sz + rz * side);
+                        if (!level.isLoaded(cellCursor)) continue;
+                        if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cellCursor, gameTime)) continue;
+                        if (isMineableStripBlock(level, maid, cellCursor, fluidScratch)) {
+                            this.targetBlock = cellCursor.immutable();
                             this.standTarget = prevFloorCenter;
-                            this.isBridgePlacement = true;
+                            this.currentSliceCenter = sliceCursor.immutable();
+                            this.isBridgePlacement = false;
+                            this.lastTunnelD = d;
                             MaidStatusTracker.clearStatus(maid);
                             return true;
                         }
                     }
                 }
             }
-
-            // 3. Mine blocks inside the 3x3 cross-section (dy = 2, 1, 0 top-down, side = 0, -1, 1)
-            int[] dyOrder = {2, 1, 0};
-            int[] sideOrder = {0, -1, 1};
-            for (int dy : dyOrder) {
-                for (int side : sideOrder) {
-                    BlockPos cell = sliceCenter.relative(right, side).above(dy);
-                    if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cell, gameTime)) continue;
-                    if (isMineableStripBlock(level, maid, cell)) {
-                        this.targetBlock = cell.immutable();
-                        this.standTarget = prevFloorCenter;
-                        this.isBridgePlacement = false;
-                        MaidStatusTracker.clearStatus(maid);
-                        return true;
-                    }
-                }
-            }
         }
+        lastTunnelD = 1;
         MaidStatusTracker.clearStatus(maid);
         scanCooldown = 30;
         return false;
     }
 
     private int mineSingleOrSlice(ServerLevel level, EntityMaid maid, StripMinerConfig cfg,
-                                  BlockPos firstPos, int maxBlocks) {
+                                  BlockPos firstPos, int maxBlocks, BlockPos linkedChest) {
         int broken = 0;
-        if (breakOneBlock(level, maid, firstPos)) {
+        BlockPos underMaid = maid.blockPosition().below();
+        BlockPos.MutableBlockPos fluidScratch = new BlockPos.MutableBlockPos();
+
+        if (!firstPos.equals(underMaid)
+                && isMineableStripBlock(level, maid, firstPos, fluidScratch)
+                && breakOneBlock(level, maid, firstPos, linkedChest)) {
             broken++;
         }
-        if (broken >= maxBlocks) return broken;
+        if (broken >= maxBlocks || currentSliceCenter == null) return broken;
 
-        // Also mine immediately adjacent blocks in the same 3x3 vertical slice
+        // Strictly bound adjacent slice mining to the 3x3 tunnel cross-section around currentSliceCenter
         Direction forward = CARDINAL_DIRS[Math.floorMod(cfg.tunnelDirection(), 4)];
         Direction right = forward.getClockWise();
-        int[] offsets = {-1, 0, 1};
-        for (int dy : offsets) {
-            for (int side : offsets) {
-                if (dy == 0 && side == 0) continue;
+        int[] dyOrder = {2, 1, 0};
+        int[] sideOrder = {0, -1, 1};
+        for (int dy : dyOrder) {
+            for (int side : sideOrder) {
                 if (broken >= maxBlocks || !MaidChestHelper.hasEmptySlot(maid)) return broken;
-                BlockPos adj = firstPos.relative(right, side).above(dy);
+                BlockPos adj = currentSliceCenter.relative(right, side).above(dy);
+                if (adj.equals(firstPos) || adj.equals(underMaid)) continue;
                 if (!adj.closerToCenterThan(maid.getEyePosition(), 4.8D)) continue;
-                if (isMineableStripBlock(level, maid, adj) && breakOneBlock(level, maid, adj)) {
+                if (isMineableStripBlock(level, maid, adj, fluidScratch)
+                        && breakOneBlock(level, maid, adj, linkedChest)) {
                     broken++;
                 }
             }
@@ -345,12 +422,12 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         return broken;
     }
 
-    private boolean breakOneBlock(ServerLevel level, EntityMaid maid, BlockPos pos) {
+    private boolean breakOneBlock(ServerLevel level, EntityMaid maid, BlockPos pos, BlockPos linkedChest) {
         BlockState state = level.getBlockState(pos);
         if (!equipToolFor(maid, state)) {
             return false;
         }
-        return MaidToolHelper.breakBlockWithTool(level, maid, pos);
+        return MaidToolHelper.breakBlockWithTool(level, maid, pos, linkedChest);
     }
 
     private boolean hasFillerBlock(EntityMaid maid) {
@@ -382,6 +459,9 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
     }
 
     private boolean tryPlaceFillerBlock(ServerLevel level, EntityMaid maid, BlockPos pos) {
+        if (!level.isLoaded(pos) || !maid.canDestroyBlock(pos)) {
+            return false;
+        }
         BlockState existing = level.getBlockState(pos);
         if (!existing.isAir() && existing.getFluidState().isEmpty()) {
             return false;
@@ -390,15 +470,19 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         for (int i = 0; i < inv.getSlots(); i++) {
             ItemStack s = inv.getStackInSlot(i);
             if (isFillerStack(s) && s.getItem() instanceof BlockItem bi) {
+                BlockState placeState = bi.getBlock().defaultBlockState();
+                // Ensure placing the filler block won't suffocate the maid or any entity
+                if (!level.isUnobstructed(placeState, pos, CollisionContext.empty())) {
+                    return false;
+                }
                 ItemStack one = inv.extractItem(i, 1, false);
                 if (one.isEmpty()) continue;
-                BlockState placeState = bi.getBlock().defaultBlockState();
                 if (level.setBlock(pos, placeState, Block.UPDATE_ALL)) {
                     level.playSound(null, pos, SoundEvents.STONE_PLACE, SoundSource.BLOCKS, 0.7f, 1.0f);
                     maid.swing(InteractionHand.MAIN_HAND);
                     return true;
                 } else {
-                    inv.insertItem(i, one, false);
+                    MaidInventoryHelper.giveToMaidOrDrop(maid, one);
                     return false;
                 }
             }

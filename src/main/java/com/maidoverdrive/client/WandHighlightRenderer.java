@@ -164,7 +164,8 @@ public final class WandHighlightRenderer {
     }
 
     /**
-     * Custom RenderType with NO_DEPTH_TEST so wand highlights render cleanly through walls.
+     * Custom RenderType with NO_DEPTH_TEST so wand highlights render cleanly through walls
+     * across Fast, Fancy, and Fabulous graphics modes.
      */
     private static final class OverlayRenderTypes extends RenderType {
         private OverlayRenderTypes(String name, VertexFormat format, VertexFormat.Mode mode,
@@ -185,7 +186,7 @@ public final class WandHighlightRenderer {
                         .setLineState(new RenderStateShard.LineStateShard(OptionalDouble.of(2.0D)))
                         .setLayeringState(RenderStateShard.VIEW_OFFSET_Z_LAYERING)
                         .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
-                        .setOutputState(RenderStateShard.ITEM_ENTITY_TARGET)
+                        .setOutputState(RenderStateShard.MAIN_TARGET)
                         .setWriteMaskState(RenderStateShard.COLOR_WRITE)
                         .setCullState(RenderStateShard.NO_CULL)
                         .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)

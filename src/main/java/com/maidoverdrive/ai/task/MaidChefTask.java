@@ -6,6 +6,7 @@ import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.MaidStatus;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidInventoryHelper;
 import com.maidoverdrive.util.MaidStatusTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +17,7 @@ import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -27,7 +29,9 @@ import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Campfire, Smoker, Furnace & Blast Furnace Chef AI:
@@ -37,6 +41,8 @@ import java.util.Optional;
  * with multi-chest overflow support.
  */
 public class MaidChefTask extends Behavior<EntityMaid> {
+    private static final Map<RecipeType<?>, Map<Item, Integer>> COOK_TIME_CACHE = new ConcurrentHashMap<>();
+
     private final SimpleContainer recipeProbe = new SimpleContainer(1);
     private BlockPos targetStation = null;
     private BlockPos inputChest = null;
@@ -48,6 +54,10 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         super(ImmutableMap.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
         ), 160);
+    }
+
+    public static void clearRecipeCache() {
+        COOK_TIME_CACHE.clear();
     }
 
     @Override
@@ -157,7 +167,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return targetStation != null && inputChest != null && outputChest != null;
+        return targetStation != null && inputChest != null && outputChest != null && level.isLoaded(targetStation);
     }
 
     @Override
@@ -361,7 +371,10 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             if (campfire.placeFood(maid, raw, cookTime)) {
                 acted = true;
             } else {
-                ItemHandlerHelper.insertItemStacked(inChest, raw, false);
+                ItemStack rem = ItemHandlerHelper.insertItemStacked(inChest, raw, false);
+                if (!rem.isEmpty()) {
+                    MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
+                }
             }
         }
         if (acted) {
@@ -373,6 +386,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
     private void tendFurnace(ServerLevel level, EntityMaid maid,
                              AbstractFurnaceBlockEntity furnace, IItemHandler inChest, BlockPos outChestPos) {
         boolean acted = false;
+        boolean outputBlocked = false;
         RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
 
         // 1. Collect cooked output -> deposit into separate output chest (with overflow)
@@ -382,6 +396,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             if (remainder.getCount() < output.getCount()) {
                 furnace.setItem(2, remainder);
                 acted = true;
+            } else {
+                outputBlocked = true;
             }
         }
 
@@ -393,6 +409,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
                 furnace.setItem(1, remainder);
                 fuel = remainder;
                 acted = true;
+            } else {
+                outputBlocked = true;
             }
         }
 
@@ -422,6 +440,9 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             furnace.setChanged();
             maid.swing(InteractionHand.MAIN_HAND);
             maid.playSound(SoundEvents.FURNACE_FIRE_CRACKLE, 0.6f, 1.0f);
+            MaidStatusTracker.clearStatus(maid);
+        } else if (outputBlocked) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
         }
     }
 
@@ -437,6 +458,24 @@ public class MaidChefTask extends Behavior<EntityMaid> {
 
     private int getCookTime(ServerLevel level, ItemStack stack,
                             RecipeType<? extends AbstractCookingRecipe> recipeType) {
+        if (stack.isEmpty()) {
+            return 0;
+        }
+        if (!stack.hasTag()) {
+            Map<Item, Integer> byItem = COOK_TIME_CACHE.computeIfAbsent(recipeType, t -> new ConcurrentHashMap<>());
+            Integer cached = byItem.get(stack.getItem());
+            if (cached != null) {
+                return cached;
+            }
+            int computed = lookupCookTime(level, stack, recipeType);
+            byItem.put(stack.getItem(), computed);
+            return computed;
+        }
+        return lookupCookTime(level, stack, recipeType);
+    }
+
+    private int lookupCookTime(ServerLevel level, ItemStack stack,
+                               RecipeType<? extends AbstractCookingRecipe> recipeType) {
         recipeProbe.setItem(0, stack);
         int time = level.getRecipeManager()
                 .getRecipeFor(recipeType, recipeProbe, level)

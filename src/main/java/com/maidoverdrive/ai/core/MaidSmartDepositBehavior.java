@@ -18,6 +18,7 @@ import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
 
@@ -31,11 +32,31 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     private BlockPos targetChest = null;
     private int checkCooldown = 0;
     private int chestFullBackoff = 0;
+    private Vec3 lastPos = Vec3.ZERO;
+    private int stallTicks = 0;
 
     public MaidSmartDepositBehavior() {
         super(ImmutableMap.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
         ), 300);
+    }
+
+    /**
+     * Returns true when auto-deposit is enabled and the maid's backpack should be emptied
+     * before starting/continuing non-TARGET_POS gathering tasks like Strip-Miner.
+     */
+    public static boolean shouldPauseForDeposit(EntityMaid maid) {
+        if (!MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get()
+                || !BlockFilterHelper.getFilterData(maid).isAutoDeposit()) {
+            return false;
+        }
+        if (!MaidChestHelper.hasDepositableItems(maid)) {
+            return false;
+        }
+        if (!MaidChestHelper.hasEmptySlot(maid)) {
+            return true;
+        }
+        return MaidChestHelper.getInventoryFullness(maid) >= MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get();
     }
 
     @Override
@@ -97,6 +118,8 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
+        lastPos = maid.position();
+        stallTicks = 0;
         if (targetChest != null) {
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
             BehaviorUtils.setWalkAndLookTargetMemories(maid, targetChest, 0.7f, 2);
@@ -116,25 +139,50 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetChest == null) return;
         if (targetChest.closerToCenterThan(maid.position(), 3.2)) {
+            // Re-verify chest still exists before assuming CHEST_FULL
+            if (MaidChestHelper.getItemHandler(level, targetChest).isEmpty()) {
+                targetChest = null;
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                checkCooldown = 10;
+                return;
+            }
             int moved = MaidChestHelper.depositGatheredItemsWithOverflow(level, maid, targetChest);
             if (moved > 0) {
                 maid.swing(InteractionHand.MAIN_HAND);
                 maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
                 MaidStatusTracker.clearStatus(maid);
             } else {
-                // Primary + overflow/adjacent chests are all full; back off and show status bubble
                 MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
                 chestFullBackoff = 100;
             }
             targetChest = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-        } else if (maid.getNavigation().isDone()) {
-            BehaviorUtils.setWalkAndLookTargetMemories(maid, targetChest, 0.7f, 2);
+        } else {
+            if (maid.position().distanceToSqr(lastPos) < 0.09) {
+                stallTicks++;
+                if (stallTicks == 25 && maid.onGround()) {
+                    maid.getJumpControl().jump();
+                } else if (stallTicks >= 60) {
+                    // Unreachable chest: back off cleanly instead of stalling
+                    targetChest = null;
+                    chestFullBackoff = 60;
+                    maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                    maid.getNavigation().stop();
+                    return;
+                }
+            } else {
+                lastPos = maid.position();
+                stallTicks = 0;
+            }
+            if (maid.getNavigation().isDone()) {
+                BehaviorUtils.setWalkAndLookTargetMemories(maid, targetChest, 0.7f, 2);
+            }
         }
     }
 
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
         targetChest = null;
+        stallTicks = 0;
     }
 }
