@@ -26,6 +26,7 @@ public class BlockFilterData {
     public static final int MAX_SORTER_OUTPUTS = 32;
     public static final int MAX_CRAFTER_RECIPES = 6;
     public static final int MAX_TRADER_TARGETS = 16;
+    public static final int MAX_ENTRIES = 256;
 
     /**
      * Pre-compiled O(1) block and tag matcher cached per TaskFilterProfile so scanning

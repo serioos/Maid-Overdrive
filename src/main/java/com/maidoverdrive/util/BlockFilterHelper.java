@@ -409,5 +409,10 @@ public final class BlockFilterHelper {
         return !listed;
     }
 
+    public static boolean matchesProfile(BlockState state, TaskFilterProfile profile) {
+        boolean listed = profile.getCompiledActiveFilter().matches(state);
+        return profile.isWhitelist() ? listed : !listed;
+    }
+
     private BlockFilterHelper() {}
 }
