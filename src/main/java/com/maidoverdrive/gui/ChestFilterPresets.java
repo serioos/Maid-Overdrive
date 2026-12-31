@@ -4,11 +4,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.*;
 import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.registries.ForgeRegistries;
 
@@ -31,6 +31,7 @@ public final class ChestFilterPresets {
     ) {}
 
     private static final Map<String, TagKey<Item>> FORGE_TAG_CACHE = new HashMap<>();
+    private static final Map<String, TagKey<Item>> MC_TAG_CACHE = new HashMap<>();
     // Forge item tags (vanilla + modded)
     private static final TagKey<Item> TAG_FORGE_PLATES = forgeTag("plates");
     private static final TagKey<Item> TAG_FORGE_GEARS = forgeTag("gears");
@@ -124,6 +125,11 @@ public final class ChestFilterPresets {
     private static TagKey<Item> forgeTag(String path) {
         return FORGE_TAG_CACHE.computeIfAbsent(path,
                 k -> TagKey.create(Registries.ITEM, new ResourceLocation("forge", k)));
+    }
+
+    private static TagKey<Item> mcTag(String path) {
+        return MC_TAG_CACHE.computeIfAbsent(path,
+                k -> TagKey.create(Registries.ITEM, new ResourceLocation("minecraft", k)));
     }
 
     private static List<PresetTab> buildPresets() {
@@ -287,7 +293,7 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isFuel(Item item, ItemStack stack, Block block, String path) {
-        if (stack.is(ItemTags.COALS) || stack.is(TAG_FORGE_COAL_COKE) || stack.is(TAG_FORGE_FUELS)) {
+        if (stack.is(mcTag("coals")) || stack.is(TAG_FORGE_COAL_COKE) || stack.is(TAG_FORGE_FUELS)) {
             return true;
         }
         if (item == Items.COAL_BLOCK || item == Items.LAVA_BUCKET || item == Items.BLAZE_ROD
@@ -312,7 +318,7 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isLog(ItemStack stack, String path) {
-        if (stack.is(ItemTags.LOGS) || stack.is(TAG_FORGE_LOGS)) {
+        if (stack.is(mcTag("logs")) || stack.is(TAG_FORGE_LOGS)) {
             return true;
         }
         return path.endsWith("_log") || path.endsWith("_stem")
@@ -320,7 +326,7 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isPlank(ItemStack stack, String path) {
-        return stack.is(ItemTags.PLANKS)
+        return stack.is(mcTag("planks"))
                 || stack.is(TAG_FORGE_PLANKS)
                 || stack.is(forgeTag("rods/wooden"))
                 || path.endsWith("_planks")
@@ -335,7 +341,7 @@ public final class ChestFilterPresets {
                 || stack.is(forgeTag("end_stones"))
                 || stack.is(forgeTag("obsidian"))
                 || stack.is(forgeTag("sandstone"))
-                || stack.is(ItemTags.STONE_CRAFTING_MATERIALS)) {
+                || stack.is(mcTag("stone_crafting_materials"))) {
             return true;
         }
         if (block == null) return false;
@@ -355,8 +361,8 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isDirtOrSand(ItemStack stack, Block block, String path) {
-        if (stack.is(ItemTags.DIRT)
-                || stack.is(ItemTags.SAND)
+        if (stack.is(mcTag("dirt"))
+                || stack.is(mcTag("sand"))
                 || stack.is(forgeTag("sand"))
                 || stack.is(forgeTag("gravel"))
                 || stack.is(TAG_FORGE_DIRT)) {
@@ -378,14 +384,14 @@ public final class ChestFilterPresets {
 
     private static boolean isBuildingBlock(ItemStack stack, Block block, String path) {
         if (block == null) return false;
-        if (stack.is(ItemTags.STAIRS)
-                || stack.is(ItemTags.SLABS)
-                || stack.is(ItemTags.WALLS)
-                || stack.is(ItemTags.FENCES)
-                || stack.is(ItemTags.FENCE_GATES)
-                || stack.is(ItemTags.DOORS)
-                || stack.is(ItemTags.TRAPDOORS)
-                || stack.is(ItemTags.STONE_BRICKS)
+        if (stack.is(mcTag("stairs"))
+                || stack.is(mcTag("slabs"))
+                || stack.is(mcTag("walls"))
+                || stack.is(mcTag("fences"))
+                || stack.is(mcTag("fence_gates")) || stack.is(forgeTag("fence_gates"))
+                || stack.is(mcTag("doors"))
+                || stack.is(mcTag("trapdoors"))
+                || stack.is(mcTag("stone_bricks"))
                 || stack.is(forgeTag("glass"))
                 || stack.is(forgeTag("glass_panes"))) {
             return true;
@@ -418,11 +424,11 @@ public final class ChestFilterPresets {
                 || stack.is(forgeTag("barrels"))
                 || stack.is(forgeTag("bookshelves"))
                 || stack.is(TAG_FORGE_WORKBENCHES)
-                || stack.is(ItemTags.BEDS)
-                || stack.is(ItemTags.SIGNS)
-                || stack.is(ItemTags.HANGING_SIGNS)
-                || stack.is(ItemTags.BANNERS)
-                || stack.is(ItemTags.CANDLES)) {
+                || stack.is(mcTag("beds"))
+                || stack.is(mcTag("signs"))
+                || stack.is(mcTag("hanging_signs"))
+                || stack.is(mcTag("banners"))
+                || stack.is(mcTag("candles"))) {
             return true;
         }
         if (item instanceof BedItem || item instanceof SignItem || item instanceof HangingSignItem
@@ -477,8 +483,8 @@ public final class ChestFilterPresets {
 
     private static boolean isRedstone(Item item, ItemStack stack, Block block, String path) {
         if (stack.is(forgeTag("dusts/redstone"))
-                || stack.is(ItemTags.RAILS)
-                || stack.is(ItemTags.BUTTONS)) {
+                || stack.is(mcTag("rails"))
+                || stack.is(mcTag("buttons"))) {
             return true;
         }
         if (item instanceof MinecartItem) {
@@ -597,10 +603,10 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isFlora(ItemStack stack, Block block, String path) {
-        if (stack.is(ItemTags.FLOWERS)
-                || stack.is(ItemTags.SMALL_FLOWERS)
-                || stack.is(ItemTags.TALL_FLOWERS)
-                || stack.is(ItemTags.LEAVES)) {
+        if (stack.is(mcTag("flowers"))
+                || stack.is(mcTag("small_flowers"))
+                || stack.is(mcTag("tall_flowers"))
+                || stack.is(mcTag("leaves"))) {
             return true;
         }
         if (block != null) {
@@ -637,7 +643,7 @@ public final class ChestFilterPresets {
     }
 
     private static boolean isSapling(ItemStack stack, Block block, String path) {
-        if (stack.is(ItemTags.SAPLINGS) || stack.is(TAG_FORGE_SAPLINGS)) {
+        if (stack.is(mcTag("saplings")) || stack.is(TAG_FORGE_SAPLINGS)) {
             return true;
         }
         if (block instanceof SaplingBlock) {
@@ -654,11 +660,11 @@ public final class ChestFilterPresets {
         if (stack.is(forgeTag("tools"))
                 || stack.is(forgeTag("armors"))
                 || stack.is(forgeTag("shears"))
-                || stack.is(ItemTags.SWORDS)
-                || stack.is(ItemTags.AXES)
-                || stack.is(ItemTags.PICKAXES)
-                || stack.is(ItemTags.SHOVELS)
-                || stack.is(ItemTags.HOES)) {
+                || stack.is(mcTag("swords"))
+                || stack.is(mcTag("axes"))
+                || stack.is(mcTag("pickaxes"))
+                || stack.is(mcTag("shovels"))
+                || stack.is(mcTag("hoes"))) {
             return true;
         }
         return item instanceof TieredItem
@@ -703,9 +709,9 @@ public final class ChestFilterPresets {
                 || item instanceof InstrumentItem) {
             return true;
         }
-        if (stack.is(ItemTags.MUSIC_DISCS)
-                || stack.is(ItemTags.TRIM_TEMPLATES)
-                || stack.is(ItemTags.DECORATED_POT_SHERDS)) {
+        if (stack.is(mcTag("music_discs"))
+                || stack.is(mcTag("trim_templates"))
+                || stack.is(mcTag("decorated_pot_sherds"))) {
             return true;
         }
         return id.equals("minecraft:lapis_lazuli") || id.equals("minecraft:ender_eye")
@@ -719,11 +725,11 @@ public final class ChestFilterPresets {
     private static boolean isDyeOrColor(Item item, ItemStack stack, Block block, String path) {
         if (item instanceof DyeItem
                 || stack.is(forgeTag("dyes"))
-                || stack.is(ItemTags.WOOL)
-                || stack.is(ItemTags.WOOL_CARPETS)
-                || stack.is(ItemTags.CANDLES)
-                || stack.is(ItemTags.BANNERS)
-                || stack.is(ItemTags.TERRACOTTA)
+                || stack.is(mcTag("wool"))
+                || stack.is(mcTag("wool_carpets"))
+                || stack.is(mcTag("candles"))
+                || stack.is(mcTag("banners"))
+                || stack.is(mcTag("terracotta"))
                 || stack.is(TAG_FORGE_STAINED_GLASS)) {
             return true;
         }

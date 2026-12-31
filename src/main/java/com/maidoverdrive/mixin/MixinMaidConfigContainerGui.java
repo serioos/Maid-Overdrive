@@ -69,7 +69,7 @@ public abstract class MixinMaidConfigContainerGui extends AbstractMaidContainerG
             int y = this.topPos + 51;
             for (MaidConfigButton btn : configButtons) {
                 btn.setY(y);
-                btn.setHeight(step);
+                ((AbstractWidgetAccessor) btn).maidoverdrive$setHeight(step);
                 y += step;
             }
         }
