@@ -4,6 +4,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidInventoryHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -18,13 +19,13 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
-import net.minecraftforge.items.ItemHandlerHelper;
 
 import java.util.Optional;
 
 /**
  * Feeds surplus compostable items (seeds, leaves, saplings, excess crops) from the maid's
- * linked chest or inventory into nearby Composters and harvests Bone Meal back into the chest.
+ * linked chest or inventory into nearby Composters and harvests Bone Meal directly into the
+ * linked chest (with overflow) or maid inventory without spawning ground entities.
  */
 public class MaidComposterTask extends Behavior<EntityMaid> {
     private BlockPos targetComposter = null;
@@ -102,20 +103,16 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
             BlockState state = level.getBlockState(targetComposter);
             if (state.getBlock() instanceof ComposterBlock) {
                 int fill = state.getValue(ComposterBlock.LEVEL);
-                Optional<IItemHandler> chestOpt = cachedChest != null
-                        ? MaidChestHelper.getItemHandler(level, cachedChest)
-                        : Optional.empty();
 
                 if (fill == 8) {
-                    // Harvest Bone Meal without ever voiding drops if inventories are full
                     level.setBlock(targetComposter, state.setValue(ComposterBlock.LEVEL, 0), Block.UPDATE_ALL);
                     ItemStack boneMeal = new ItemStack(Items.BONE_MEAL);
                     ItemStack rem = boneMeal;
-                    if (chestOpt.isPresent()) {
-                        rem = ItemHandlerHelper.insertItemStacked(chestOpt.get(), rem, false);
+                    if (cachedChest != null) {
+                        rem = MaidChestHelper.insertWithOverflow(level, maid, cachedChest, rem);
                     }
                     if (!rem.isEmpty()) {
-                        rem = ItemHandlerHelper.insertItemStacked(maid.getAvailableBackpackInv(), rem, false);
+                        rem = MaidInventoryHelper.giveToMaid(maid, rem);
                     }
                     if (!rem.isEmpty()) {
                         Block.popResource(level, targetComposter.above(), rem);
@@ -123,10 +120,9 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
                     maid.swing(InteractionHand.MAIN_HAND);
                     maid.playSound(SoundEvents.COMPOSTER_EMPTY, 0.8f, 1.0f);
                 } else if (fill < 7) {
-                    // Feed compostables until level 7 or out of items
                     boolean fedAny = false;
                     while (fill < 7) {
-                        ItemStack organic = takeCompostable(maid, chestOpt);
+                        ItemStack organic = takeCompostable(level, maid, cachedChest);
                         if (organic.isEmpty()) break;
                         fedAny = true;
                         float chance = ComposterBlock.COMPOSTABLES.getFloat(organic.getItem());
@@ -135,7 +131,6 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
                             state = state.setValue(ComposterBlock.LEVEL, fill);
                             level.setBlock(targetComposter, state, Block.UPDATE_ALL);
                             if (fill == 7) {
-                                // Schedule vanilla ComposterBlock tick so level 7 converts to harvestable level 8
                                 level.scheduleTick(targetComposter, state.getBlock(), 20);
                             }
                         }
@@ -166,23 +161,18 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
             ItemStack s = inv.getStackInSlot(i);
             if (!s.isEmpty() && isSafeCompostable(s)) return true;
         }
-        return chestPosOpt
-                .flatMap(p -> MaidChestHelper.getItemHandler(level, p))
-                .map(chest -> {
-                    for (int i = 0; i < chest.getSlots(); i++) {
-                        ItemStack s = chest.getStackInSlot(i);
-                        if (!s.isEmpty() && isSafeCompostable(s)) return true;
-                    }
-                    return false;
-                }).orElse(false);
+        return chestPosOpt.map(p -> MaidChestHelper.containsMatchingWithOverflow(level, maid, p, this::isSafeCompostable))
+                .orElse(false);
     }
 
-    private ItemStack takeCompostable(EntityMaid maid, Optional<IItemHandler> chestOpt) {
+    private ItemStack takeCompostable(ServerLevel level, EntityMaid maid, BlockPos chestPos) {
         IItemHandler inv = maid.getAvailableBackpackInv();
         ItemStack fromMaid = MaidChestHelper.extractMatching(inv, this::isSafeCompostable, 1);
         if (!fromMaid.isEmpty()) return fromMaid;
-        return chestOpt.map(c -> MaidChestHelper.extractMatching(c, this::isSafeCompostable, 1))
-                .orElse(ItemStack.EMPTY);
+        if (chestPos != null) {
+            return MaidChestHelper.extractMatchingWithOverflow(level, maid, chestPos, this::isSafeCompostable, 1);
+        }
+        return ItemStack.EMPTY;
     }
 
     private boolean isSafeCompostable(ItemStack stack) {

@@ -17,24 +17,32 @@ import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
- * Smart tool selection, auto-swapping, harvest-tier checking, durability protection,
- * and direct-to-inventory block breaking (no ground item drops unless inventory overflows).
+ * Smart tool selection, auto-swapping, chest tool restocking, harvest-tier checking,
+ * durability protection, and direct-to-inventory block breaking.
  */
 public final class MaidToolHelper {
+
+    public static boolean isLowDurability(ItemStack stack) {
+        if (stack.isEmpty() || !stack.isDamageableItem()) {
+            return false;
+        }
+        int minDurability = MaidOverdriveConfig.TOOL_PROTECT_DURABILITY.get();
+        if (minDurability <= 0) {
+            return false;
+        }
+        int remaining = stack.getMaxDamage() - stack.getDamageValue();
+        return remaining <= minDurability;
+    }
 
     public static boolean isUsableTool(ItemStack stack, Predicate<ItemStack> toolMatcher) {
         if (stack.isEmpty() || !toolMatcher.test(stack)) {
             return false;
         }
-        int minDurability = MaidOverdriveConfig.TOOL_PROTECT_DURABILITY.get();
-        if (stack.isDamageableItem() && minDurability > 0) {
-            int remaining = stack.getMaxDamage() - stack.getDamageValue();
-            return remaining > minDurability;
-        }
-        return true;
+        return !isLowDurability(stack);
     }
 
     public static boolean canToolHarvest(ItemStack stack, BlockState state) {
@@ -53,6 +61,14 @@ public final class MaidToolHelper {
         return stack.getItem() instanceof ShovelItem || stack.canPerformAction(ToolActions.SHOVEL_DIG);
     }
 
+    public static boolean isShears(ItemStack stack) {
+        return stack.getItem() instanceof ShearsItem || stack.canPerformAction(ToolActions.SHEARS_HARVEST);
+    }
+
+    public static boolean isButcherWeapon(ItemStack stack) {
+        return stack.getItem() instanceof SwordItem || stack.getItem() instanceof AxeItem;
+    }
+
     public static boolean hasUsableAxe(EntityMaid maid) {
         return hasUsableTool(maid, MaidToolHelper::isAxe);
     }
@@ -63,6 +79,14 @@ public final class MaidToolHelper {
 
     public static boolean hasUsableShovel(EntityMaid maid) {
         return hasUsableTool(maid, MaidToolHelper::isShovel);
+    }
+
+    public static boolean hasUsableShears(EntityMaid maid) {
+        return hasUsableTool(maid, MaidToolHelper::isShears);
+    }
+
+    public static boolean hasUsableButcherWeapon(EntityMaid maid) {
+        return hasUsableTool(maid, MaidToolHelper::isButcherWeapon);
     }
 
     public static boolean hasUsableTool(EntityMaid maid, Predicate<ItemStack> matcher) {
@@ -76,6 +100,14 @@ public final class MaidToolHelper {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns true if the maid holds a matching tool that is currently retired due to low durability.
+     */
+    public static boolean hasLowDurabilityToolInHand(EntityMaid maid, Predicate<ItemStack> matcher) {
+        ItemStack main = maid.getMainHandItem();
+        return !main.isEmpty() && matcher.test(main) && isLowDurability(main);
     }
 
     /**
@@ -97,28 +129,24 @@ public final class MaidToolHelper {
         return false;
     }
 
-    /**
-     * Ensures the maid is holding the highest-scoring usable tool matching toolMatcher
-     * in her mainhand, upgrading from weaker tools in inventory when available.
-     */
     public static boolean equipBestTool(EntityMaid maid, Predicate<ItemStack> toolMatcher) {
-        return equipBestToolInternal(maid, null, toolMatcher);
+        return equipBestToolInternal(maid, null, toolMatcher, false);
     }
 
-    /**
-     * Ensures the maid is holding the highest-scoring usable tool matching toolMatcher
-     * that can harvest the target BlockState (e.g., swapping from Stone Pickaxe to Iron/Diamond
-     * Pickaxe for Diamond/Gold/Redstone ore).
-     */
     public static boolean equipBestToolForBlock(EntityMaid maid, BlockState state, Predicate<ItemStack> toolMatcher) {
-        return equipBestToolInternal(maid, state, toolMatcher);
+        return equipBestToolInternal(maid, state, toolMatcher, false);
     }
 
-    private static boolean equipBestToolInternal(EntityMaid maid, BlockState targetState, Predicate<ItemStack> toolMatcher) {
+    public static boolean equipBestButcherWeapon(EntityMaid maid) {
+        return equipBestToolInternal(maid, null, MaidToolHelper::isButcherWeapon, true);
+    }
+
+    private static boolean equipBestToolInternal(EntityMaid maid, BlockState targetState,
+                                                 Predicate<ItemStack> toolMatcher, boolean preferLooting) {
         ItemStack current = maid.getMainHandItem();
         boolean currentValid = isUsableTool(current, toolMatcher)
                 && (targetState == null || canToolHarvest(current, targetState));
-        float currentScore = currentValid ? scoreTool(current) : -1f;
+        float currentScore = currentValid ? scoreTool(current, preferLooting) : -1f;
 
         IItemHandler inv = maid.getAvailableInv(false);
         int bestSlot = -1;
@@ -128,7 +156,7 @@ public final class MaidToolHelper {
             ItemStack candidate = inv.getStackInSlot(i);
             if (!isUsableTool(candidate, toolMatcher)) continue;
             if (targetState != null && !canToolHarvest(candidate, targetState)) continue;
-            float score = scoreTool(candidate);
+            float score = scoreTool(candidate, preferLooting);
             if (score > bestScore) {
                 bestScore = score;
                 bestSlot = i;
@@ -157,8 +185,83 @@ public final class MaidToolHelper {
         return true;
     }
 
-    private static float scoreTool(ItemStack stack) {
+    /**
+     * Pulls the highest-scoring usable replacement tool matching toolMatcher from primaryChest
+     * (or its overflow/adjacent chests) into the maid's mainhand, safely depositing her worn
+     * mainhand tool into the chest (or backpack) so enchanted tools are never lost!
+     */
+    public static boolean restockToolFromChest(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                               Predicate<ItemStack> toolMatcher, boolean preferLooting) {
+        BlockPos bestChestPos = null;
+        int bestSlot = -1;
+        float bestScore = -1f;
+
+        for (BlockPos chestPos : MaidChestHelper.getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = MaidChestHelper.getItemHandler(level, chestPos);
+            if (handlerOpt.isEmpty()) continue;
+            IItemHandler chest = handlerOpt.get();
+            for (int i = 0; i < chest.getSlots(); i++) {
+                ItemStack candidate = chest.getStackInSlot(i);
+                if (!isUsableTool(candidate, toolMatcher)) continue;
+                float score = scoreTool(candidate, preferLooting);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestSlot = i;
+                    bestChestPos = chestPos;
+                }
+            }
+        }
+
+        if (bestChestPos == null || bestSlot < 0) {
+            return false;
+        }
+
+        Optional<IItemHandler> bestHandlerOpt = MaidChestHelper.getItemHandler(level, bestChestPos);
+        if (bestHandlerOpt.isEmpty()) {
+            return false;
+        }
+        IItemHandler chest = bestHandlerOpt.get();
+        ItemStack fresh = chest.extractItem(bestSlot, 1, false);
+        if (fresh.isEmpty()) {
+            return false;
+        }
+
+        ItemStack oldMain = maid.getMainHandItem().copy();
+        maid.setItemInHand(InteractionHand.MAIN_HAND, fresh);
+        if (!oldMain.isEmpty()) {
+            // Deposit worn/retired tool safely into the chest first, falling back to maid backpack
+            ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, primaryChest, oldMain);
+            if (!rem.isEmpty()) {
+                rem = MaidInventoryHelper.giveToMaid(maid, rem);
+            }
+            if (!rem.isEmpty()) {
+                maid.spawnAtLocation(rem);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Checks whether primaryChest (or overflow/adjacent chests) holds any usable replacement tool.
+     */
+    public static boolean chestHasUsableTool(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                             Predicate<ItemStack> toolMatcher) {
+        return MaidChestHelper.containsMatchingWithOverflow(level, maid, primaryChest,
+                stack -> isUsableTool(stack, toolMatcher));
+    }
+
+    private static float scoreTool(ItemStack stack, boolean preferLooting) {
         float score = 1.0f;
+        if (preferLooting) {
+            score += stack.getEnchantmentLevel(Enchantments.MOB_LOOTING) * 20.0f;
+            score += stack.getEnchantmentLevel(Enchantments.SHARPNESS) * 3.0f;
+            if (stack.getItem() instanceof SwordItem sword) {
+                score += sword.getDamage() * 2.0f + 5.0f;
+            } else if (stack.getItem() instanceof AxeItem axe) {
+                score += axe.getAttackDamage() * 1.5f;
+            }
+            return score;
+        }
         if (stack.getItem() instanceof DiggerItem digger) {
             score += digger.getTier().getSpeed() * 2.0f + digger.getTier().getLevel() * 5.0f;
         }
@@ -191,17 +294,14 @@ public final class MaidToolHelper {
         boolean removed = level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         if (removed) {
             level.levelEvent(2001, pos, Block.getId(state));
-            IItemHandler backpack = maid.getAvailableBackpackInv();
+            BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
             for (ItemStack drop : drops) {
                 if (drop.isEmpty()) {
                     continue;
                 }
-                ItemStack remainder = ItemHandlerHelper.insertItemStacked(backpack, drop, false);
+                ItemStack remainder = MaidInventoryHelper.giveToMaidOrChest(level, maid, drop, linkedChest);
                 if (!remainder.isEmpty()) {
-                    remainder = ItemHandlerHelper.insertItemStacked(maid.getAvailableInv(true), remainder, false);
-                    if (!remainder.isEmpty()) {
-                        Block.popResource(level, pos, remainder);
-                    }
+                    Block.popResource(level, pos, remainder);
                 }
             }
             maid.swing(InteractionHand.MAIN_HAND);

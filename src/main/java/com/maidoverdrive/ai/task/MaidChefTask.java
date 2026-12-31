@@ -2,8 +2,11 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.MaidStatus;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidStatusTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -28,19 +31,16 @@ import java.util.Optional;
 
 /**
  * Campfire, Smoker, Furnace & Blast Furnace Chef AI:
- * 1. Finds the maid's linked (or nearest) storage chest via chunk BlockEntity maps.
- * 2. Scans nearby cooking stations within her Home Mode work radius via chunk BlockEntity maps.
- * 3. Walks to stations that need tending:
- *    - Extracts finished cooked outputs (only when chest has room) and empty fuel buckets.
- *    - Refuels Smokers/Furnaces from the chest only when cooking or cookables exist.
- *    - Pulls matching raw cookable items from the chest and loads empty slots.
- * 4. Unloads all surplus food in her inventory (including cooked campfire food transferred directly
- *    to her) into the chest, always keeping 1 stack of food for herself.
+ * Pulls raw food & fuel from her primary linked (Input) chest, tends nearby cooking stations,
+ * and deposits cooked outputs & surplus food into her separate Output chest (her linked
+ * overflow/output chest, or an adjacent chest touching the input chest, falling back to input chest)
+ * with multi-chest overflow support.
  */
 public class MaidChefTask extends Behavior<EntityMaid> {
     private final SimpleContainer recipeProbe = new SimpleContainer(1);
     private BlockPos targetStation = null;
-    private BlockPos sourceChest = null;
+    private BlockPos inputChest = null;
+    private BlockPos outputChest = null;
     private boolean unloadingFood = false;
     private int scanCooldown = 0;
 
@@ -61,26 +61,35 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         int radius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
         Optional<BlockPos> chestOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);
         if (chestOpt.isEmpty()) {
+            MaidStatusTracker.setStatus(maid, MaidStatus.NO_CHEST);
             return false;
         }
-        BlockPos chestPos = chestOpt.get();
-        Optional<IItemHandler> chestHandlerOpt = MaidChestHelper.getItemHandler(level, chestPos);
-        if (chestHandlerOpt.isEmpty()) {
+        BlockPos inPos = chestOpt.get();
+        Optional<IItemHandler> inHandlerOpt = MaidChestHelper.getItemHandler(level, inPos);
+        if (inHandlerOpt.isEmpty()) {
             return false;
         }
-        IItemHandler chestHandler = chestHandlerOpt.get();
+        IItemHandler inHandler = inHandlerOpt.get();
 
-        // If backpack is full and she has surplus food to unload, empty into chest first
-        boolean canUnloadFood = hasUnloadableFood(level, maid, chestHandler);
+        // Separate Output Chest: explicit linked overflow/output chest -> adjacent chest -> input chest
+        BlockFilterData data = BlockFilterHelper.getFilterData(maid);
+        BlockPos outPos = data.getOverflowChest()
+                .filter(p -> MaidChestHelper.getItemHandler(level, p).isPresent())
+                .or(() -> MaidChestHelper.findAdjacentOutputChest(level, inPos))
+                .orElse(inPos);
+
+        // If backpack is full and she has surplus food to unload, empty into output chest first
+        boolean canUnloadFood = hasUnloadableFood(level, maid, outPos);
         if (canUnloadFood && !MaidChestHelper.hasEmptySlot(maid)) {
-            this.sourceChest = chestPos;
-            this.targetStation = chestPos;
+            this.inputChest = inPos;
+            this.outputChest = outPos;
+            this.targetStation = outPos;
             this.unloadingFood = true;
+            MaidStatusTracker.clearStatus(maid);
             return true;
         }
 
-        // Pre-scan chest once per cycle instead of re-checking all recipes for every furnace
-        ChestSummary summary = summarizeChest(level, chestHandler);
+        ChestSummary summary = summarizeChest(level, inHandler);
 
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
         BlockPos maidPos = maid.blockPosition();
@@ -107,7 +116,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
                             || Math.abs(pos.getY() - center.getY()) > 4) {
                         continue;
                     }
-                    if (stationNeedsAttention(level, pos, be, chestHandler, summary)) {
+                    if (stationNeedsAttention(level, maid, pos, be, outPos, summary)) {
                         double d = pos.distSqr(maidPos);
                         if (d < bestDist) {
                             bestDist = d;
@@ -119,19 +128,23 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         }
 
         if (bestStation != null) {
-            this.sourceChest = chestPos;
+            this.inputChest = inPos;
+            this.outputChest = outPos;
             this.targetStation = bestStation;
             this.unloadingFood = false;
+            MaidStatusTracker.clearStatus(maid);
             return true;
         }
 
-        // No station needs immediate attention; unload surplus food into the chest (keeping 1 stack for herself)
         if (canUnloadFood) {
-            this.sourceChest = chestPos;
-            this.targetStation = chestPos;
+            this.inputChest = inPos;
+            this.outputChest = outPos;
+            this.targetStation = outPos;
             this.unloadingFood = true;
+            MaidStatusTracker.clearStatus(maid);
             return true;
         }
+        MaidStatusTracker.clearStatus(maid);
         return false;
     }
 
@@ -144,30 +157,33 @@ public class MaidChefTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return targetStation != null && sourceChest != null;
+        return targetStation != null && inputChest != null && outputChest != null;
     }
 
     @Override
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetStation == null || sourceChest == null) return;
+        if (targetStation == null || inputChest == null || outputChest == null) return;
 
         if (targetStation.closerToCenterThan(maid.position(), 3.2)) {
-            MaidChestHelper.getItemHandler(level, sourceChest).ifPresent(chest -> {
-                if (unloadingFood) {
-                    int moved = unloadSurplusFood(level, maid, chest);
-                    if (moved > 0) {
-                        maid.swing(InteractionHand.MAIN_HAND);
-                        maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
-                    }
+            if (unloadingFood) {
+                int moved = unloadSurplusFood(level, maid, outputChest);
+                if (moved > 0) {
+                    maid.swing(InteractionHand.MAIN_HAND);
+                    maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
+                    MaidStatusTracker.clearStatus(maid);
                 } else {
+                    MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
+                }
+            } else {
+                MaidChestHelper.getItemHandler(level, inputChest).ifPresent(inHandler -> {
                     BlockEntity be = level.getBlockEntity(targetStation);
                     if (be instanceof CampfireBlockEntity campfire) {
-                        tendCampfire(level, maid, campfire, chest);
+                        tendCampfire(level, maid, campfire, inHandler);
                     } else if (be instanceof AbstractFurnaceBlockEntity furnace) {
-                        tendFurnace(level, maid, furnace, chest);
+                        tendFurnace(level, maid, furnace, inHandler, outputChest);
                     }
-                }
-            });
+                });
+            }
             targetStation = null;
             unloadingFood = false;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
@@ -179,15 +195,11 @@ public class MaidChefTask extends Behavior<EntityMaid> {
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
         targetStation = null;
-        sourceChest = null;
+        inputChest = null;
+        outputChest = null;
         unloadingFood = false;
     }
 
-    /**
-     * Picks the single reserve food slot to keep for the maid herself:
-     * prefers the largest ready-to-eat (non-raw) edible stack; falls back to the largest
-     * edible stack if she only carries raw food. Returns -1 if she carries no food.
-     */
     private int findReservedFoodSlot(ServerLevel level, IItemHandler maidInv) {
         int bestCookedSlot = -1;
         int bestCookedCount = -1;
@@ -214,7 +226,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         return bestCookedSlot >= 0 ? bestCookedSlot : bestAnySlot;
     }
 
-    private boolean hasUnloadableFood(ServerLevel level, EntityMaid maid, IItemHandler chest) {
+    private boolean hasUnloadableFood(ServerLevel level, EntityMaid maid, BlockPos outChestPos) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
         int reserveSlot = findReservedFoodSlot(level, maidInv);
         if (reserveSlot < 0) {
@@ -226,14 +238,14 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             if (stack.isEmpty() || !stack.getItem().isEdible()) {
                 continue;
             }
-            if (canInsertAtLeastOne(chest, stack)) {
+            if (MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, stack)) {
                 return true;
             }
         }
         return false;
     }
 
-    private int unloadSurplusFood(ServerLevel level, EntityMaid maid, IItemHandler chest) {
+    private int unloadSurplusFood(ServerLevel level, EntityMaid maid, BlockPos outChestPos) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
         int reserveSlot = findReservedFoodSlot(level, maidInv);
         int movedStacks = 0;
@@ -246,7 +258,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             ItemStack simulated = maidInv.extractItem(i, stack.getCount(), true);
             if (simulated.isEmpty()) continue;
 
-            ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, simulated, false);
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, simulated);
             int inserted = simulated.getCount() - remainder.getCount();
             if (inserted > 0) {
                 maidInv.extractItem(i, inserted, false);
@@ -293,13 +305,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         return new ChestSummary(campfire, smelt, smoke, blast, smeltFuel, smokeFuel, blastFuel);
     }
 
-    private boolean canInsertAtLeastOne(IItemHandler chest, ItemStack stack) {
-        ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, stack.copy(), true);
-        return remainder.getCount() < stack.getCount();
-    }
-
-    private boolean stationNeedsAttention(ServerLevel level, BlockPos pos, BlockEntity be,
-                                          IItemHandler chest, ChestSummary summary) {
+    private boolean stationNeedsAttention(ServerLevel level, EntityMaid maid, BlockPos pos, BlockEntity be,
+                                          BlockPos outChestPos, ChestSummary summary) {
         if (be instanceof CampfireBlockEntity campfire) {
             if (!summary.hasCampfireFood()) {
                 return false;
@@ -317,26 +324,22 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         }
 
         if (be instanceof AbstractFurnaceBlockEntity furnace) {
-            // 1. Output ready to collect and chest has room?
             ItemStack output = furnace.getItem(2);
-            if (!output.isEmpty() && canInsertAtLeastOne(chest, output)) {
+            if (!output.isEmpty() && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, output)) {
                 return true;
             }
             RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
             ItemStack fuelSlot = furnace.getItem(1);
             ItemStack inputSlot = furnace.getItem(0);
 
-            // 2. Spent non-fuel container (e.g. empty bucket from lava bucket) stuck in fuel slot?
             if (!fuelSlot.isEmpty() && ForgeHooks.getBurnTime(fuelSlot, recipeType) <= 0
-                    && canInsertAtLeastOne(chest, fuelSlot)) {
+                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, fuelSlot)) {
                 return true;
             }
-            // 3. Input slot empty and raw item available?
             boolean hasCookable = summary.hasCookableFor(recipeType);
             if (inputSlot.isEmpty() && hasCookable) {
                 return true;
             }
-            // 4. Needs fuel (only when something is cooking or available to cook)?
             if (fuelSlot.isEmpty() && summary.hasFuelFor(recipeType) && (!inputSlot.isEmpty() || hasCookable)) {
                 return true;
             }
@@ -345,12 +348,12 @@ public class MaidChefTask extends Behavior<EntityMaid> {
     }
 
     private void tendCampfire(ServerLevel level, EntityMaid maid,
-                              CampfireBlockEntity campfire, IItemHandler chest) {
+                              CampfireBlockEntity campfire, IItemHandler inChest) {
         boolean acted = false;
         for (int s = 0; s < campfire.getItems().size(); s++) {
             if (!campfire.getItems().get(s).isEmpty()) continue;
 
-            ItemStack raw = MaidChestHelper.extractMatching(chest,
+            ItemStack raw = MaidChestHelper.extractMatching(inChest,
                     stack -> getCookTime(level, stack, RecipeType.CAMPFIRE_COOKING) > 0, 1);
             if (raw.isEmpty()) break;
 
@@ -358,7 +361,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             if (campfire.placeFood(maid, raw, cookTime)) {
                 acted = true;
             } else {
-                ItemHandlerHelper.insertItemStacked(chest, raw, false);
+                ItemHandlerHelper.insertItemStacked(inChest, raw, false);
             }
         }
         if (acted) {
@@ -368,24 +371,24 @@ public class MaidChefTask extends Behavior<EntityMaid> {
     }
 
     private void tendFurnace(ServerLevel level, EntityMaid maid,
-                             AbstractFurnaceBlockEntity furnace, IItemHandler chest) {
+                             AbstractFurnaceBlockEntity furnace, IItemHandler inChest, BlockPos outChestPos) {
         boolean acted = false;
         RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
 
-        // 1. Collect cooked output -> return to chest
+        // 1. Collect cooked output -> deposit into separate output chest (with overflow)
         ItemStack output = furnace.getItem(2);
         if (!output.isEmpty()) {
-            ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, output.copy(), false);
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, output.copy());
             if (remainder.getCount() < output.getCount()) {
                 furnace.setItem(2, remainder);
                 acted = true;
             }
         }
 
-        // 2. Remove spent non-fuel item (such as empty bucket from lava) from fuel slot
+        // 2. Remove spent non-fuel item (e.g. empty bucket) -> output chest
         ItemStack fuel = furnace.getItem(1);
         if (!fuel.isEmpty() && ForgeHooks.getBurnTime(fuel, recipeType) <= 0) {
-            ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, fuel.copy(), false);
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, fuel.copy());
             if (remainder.getCount() < fuel.getCount()) {
                 furnace.setItem(1, remainder);
                 fuel = remainder;
@@ -393,10 +396,10 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             }
         }
 
-        // 3. Load raw cookables if input slot is empty
+        // 3. Load raw cookables from input chest
         ItemStack input = furnace.getItem(0);
         if (input.isEmpty()) {
-            ItemStack raw = MaidChestHelper.extractMatching(chest,
+            ItemStack raw = MaidChestHelper.extractMatching(inChest,
                     stack -> getCookTime(level, stack, recipeType) > 0, 16);
             if (!raw.isEmpty()) {
                 furnace.setItem(0, raw);
@@ -405,9 +408,9 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             }
         }
 
-        // 4. Refuel if empty and furnace has input to cook
+        // 4. Refuel from input chest
         if (fuel.isEmpty() && !input.isEmpty()) {
-            ItemStack extractedFuel = MaidChestHelper.extractMatching(chest,
+            ItemStack extractedFuel = MaidChestHelper.extractMatching(inChest,
                     stack -> ForgeHooks.getBurnTime(stack, recipeType) > 0, 16);
             if (!extractedFuel.isEmpty()) {
                 furnace.setItem(1, extractedFuel);

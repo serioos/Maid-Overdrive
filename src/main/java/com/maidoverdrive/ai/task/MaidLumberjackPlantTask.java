@@ -4,12 +4,17 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
+import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidInventoryHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.behavior.Behavior;
@@ -22,17 +27,13 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Allows a Lumberjack maid to continue planting saplings she carries even while
- * tree-cutting is paused due to a full inventory (or when no trees are currently targeted).
- * Prioritizes recently felled tree bases that couldn't be replanted immediately, then
- * well-spaced open soil spots within her Home Mode work radius away from player structures.
+ * tree-cutting is paused due to a full inventory (or when no trees are currently targeted),
+ * and automatically restocks saplings from her linked chest when she runs out.
  */
 public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     private static final Map<UUID, Deque<BlockPos>> PENDING_SPOTS = new ConcurrentHashMap<>();
@@ -40,19 +41,16 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     private static final int SAPLING_SPACING = 3;
 
     private BlockPos targetPlantPos = null;
+    private boolean restockingSaplings = false;
     private int scanCooldown = 0;
 
     public MaidLumberjackPlantTask() {
         super(ImmutableMap.of(
                 InitEntities.TARGET_POS.get(), MemoryStatus.VALUE_ABSENT,
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
-        ), 120);
+        ), 140);
     }
 
-    /**
-     * Records a felled tree-base spot that couldn't be replanted right away so the maid
-     * can return and plant it once she has a sapling.
-     */
     public static void rememberReplantSpot(EntityMaid maid, BlockPos pos) {
         if (PENDING_SPOTS.size() > 64) {
             PENDING_SPOTS.clear();
@@ -80,7 +78,19 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         IItemHandler inv = maid.getAvailableInv(true);
         int saplingSlot = TreeDetector.findAnySaplingSlot(inv);
         if (saplingSlot < 0) {
-            scanCooldown = 20;
+            // Pull saplings from linked/nearby chest if restocking is enabled and backpack has room
+            if (MaidOverdriveConfig.ENABLE_LUMBERJACK_SAPLING_RESTOCK.get() && MaidChestHelper.hasEmptySlot(maid)) {
+                int radius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
+                Optional<BlockPos> chestOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);
+                if (chestOpt.isPresent()
+                        && MaidChestHelper.containsMatchingWithOverflow(level, maid, chestOpt.get(),
+                                s -> s.is(ItemTags.SAPLINGS))) {
+                    this.targetPlantPos = chestOpt.get();
+                    this.restockingSaplings = true;
+                    return true;
+                }
+            }
+            scanCooldown = 25;
             return false;
         }
         ItemStack stack = inv.getStackInSlot(saplingSlot);
@@ -95,22 +105,28 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             return false;
         }
         this.targetPlantPos = found;
+        this.restockingSaplings = false;
         return true;
     }
 
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetPlantPos != null) {
-            BehaviorUtils.setWalkAndLookTargetMemories(maid, targetPlantPos, 0.65f, 1);
+            BehaviorUtils.setWalkAndLookTargetMemories(maid, targetPlantPos, 0.65f, restockingSaplings ? 2 : 1);
         }
     }
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return targetPlantPos != null
-                && BlockFilterHelper.getProfile(maid).isAutoReplant()
-                && !maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get())
-                && TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) >= 0;
+        if (targetPlantPos == null
+                || !BlockFilterHelper.getProfile(maid).isAutoReplant()
+                || maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get())) {
+            return false;
+        }
+        if (restockingSaplings) {
+            return TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) < 0;
+        }
+        return TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) >= 0;
     }
 
     @Override
@@ -118,24 +134,40 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         if (targetPlantPos == null) return;
 
         if (targetPlantPos.closerToCenterThan(maid.position(), 3.5D)) {
-            boolean planted = tryPlantAnySapling(level, maid, targetPlantPos);
-            if (!planted && level.getBlockState(targetPlantPos).isAir()) {
-                MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPlantPos, gameTime);
+            if (restockingSaplings) {
+                ItemStack pulled = MaidChestHelper.extractMatchingWithOverflow(
+                        level, maid, targetPlantPos, s -> s.is(ItemTags.SAPLINGS), 16);
+                if (!pulled.isEmpty()) {
+                    ItemStack rem = MaidInventoryHelper.giveToMaid(maid, pulled);
+                    if (!rem.isEmpty()) {
+                        MaidChestHelper.insertWithOverflow(level, maid, targetPlantPos, rem);
+                    }
+                    maid.swing(InteractionHand.MAIN_HAND);
+                    maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
+                }
+                scanCooldown = 6;
+            } else {
+                boolean planted = tryPlantAnySapling(level, maid, targetPlantPos);
+                if (!planted && level.getBlockState(targetPlantPos).isAir()) {
+                    MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPlantPos, gameTime);
+                }
+                scanCooldown = planted ? 4 : 15;
             }
             targetPlantPos = null;
+            restockingSaplings = false;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
-            scanCooldown = planted ? 4 : 15;
         } else if (maid.getNavigation().isDone()) {
-            BehaviorUtils.setWalkAndLookTargetMemories(maid, targetPlantPos, 0.65f, 1);
+            BehaviorUtils.setWalkAndLookTargetMemories(maid, targetPlantPos, 0.65f, restockingSaplings ? 2 : 1);
         }
     }
 
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
-        if (targetPlantPos != null) {
+        if (targetPlantPos != null && !restockingSaplings) {
             MaidStuckRecoveryBehavior.blacklistBriefly(maid, targetPlantPos, gameTime);
-            targetPlantPos = null;
         }
+        targetPlantPos = null;
+        restockingSaplings = false;
     }
 
     private boolean tryPlantAnySapling(ServerLevel level, EntityMaid maid, BlockPos plantPos) {
@@ -173,7 +205,6 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     private BlockPos findPlantSpot(ServerLevel level, EntityMaid maid, BlockState saplingState) {
         long gameTime = level.getGameTime();
 
-        // 1. Prioritize remembered tree-base spots that couldn't be replanted earlier
         Deque<BlockPos> pending = PENDING_SPOTS.get(maid.getUUID());
         if (pending != null && !pending.isEmpty()) {
             while (!pending.isEmpty()) {
@@ -187,7 +218,6 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             }
         }
 
-        // 2. Otherwise scan nearby open soil with clean spacing away from existing trees & structures
         BlockPos origin = maid.blockPosition();
         int horizRange = Math.min(16, Math.max(4, BlockFilterHelper.getEffectiveWorkRadius(maid)));
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -227,7 +257,6 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         if (!TreeDetector.isValidTreeGround(level, pos.below(), below)) return false;
         if (!saplingState.canSurvive(level, pos)) return false;
 
-        // Require at least 4 blocks of open vertical headroom so saplings aren't planted indoors
         BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
         for (int y = 1; y <= 4; y++) {
             probe.set(pos.getX(), pos.getY() + y, pos.getZ());
@@ -236,7 +265,6 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             }
         }
 
-        // Keep clean spacing from other saplings, trees, and player structures
         for (int dx = -SAPLING_SPACING; dx <= SAPLING_SPACING; dx++) {
             for (int dz = -SAPLING_SPACING; dz <= SAPLING_SPACING; dz++) {
                 for (int dy = -1; dy <= 2; dy++) {

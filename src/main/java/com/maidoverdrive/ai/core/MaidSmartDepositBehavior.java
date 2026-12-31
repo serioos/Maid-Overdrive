@@ -5,11 +5,11 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
-import com.maidoverdrive.task.TaskLumberjack;
-import com.maidoverdrive.task.TaskMiner;
-import com.maidoverdrive.task.TaskShoveler;
+import com.maidoverdrive.data.MaidStatus;
+import com.maidoverdrive.task.*;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
+import com.maidoverdrive.util.MaidStatusTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -24,7 +24,8 @@ import java.util.Optional;
 /**
  * When a gathering maid's inventory is full or exceeds the configured fullness threshold
  * (and her per-maid Auto-Deposit toggle is enabled), pauses gathering, walks to her linked
- * (or nearest) chest, and deposits gathered resources automatically before resuming work.
+ * (or nearest) chest, and deposits gathered resources automatically (spilling into overflow
+ * and adjacent chests when enabled) before resuming work.
  */
 public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     private BlockPos targetChest = null;
@@ -43,10 +44,17 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
             return false;
         }
         if (!BlockFilterHelper.getFilterData(maid).isAutoDeposit()) {
+            if (!MaidChestHelper.hasEmptySlot(maid)) {
+                MaidStatusTracker.setStatus(maid, MaidStatus.INVENTORY_FULL);
+            }
             return false;
         }
         IMaidTask task = maid.getTask();
-        if (!(task instanceof TaskLumberjack || task instanceof TaskMiner || task instanceof TaskShoveler)) {
+        if (!(task instanceof TaskLumberjack
+                || task instanceof TaskMiner
+                || task instanceof TaskShoveler
+                || task instanceof TaskStripMiner
+                || task instanceof TaskRancher)) {
             return false;
         }
         if (chestFullBackoff > 0) {
@@ -55,6 +63,10 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
         }
         boolean inventoryFull = !MaidChestHelper.hasEmptySlot(maid);
         if (!inventoryFull) {
+            if (MaidStatusTracker.getServerStatus(maid) == MaidStatus.INVENTORY_FULL
+                    || MaidStatusTracker.getServerStatus(maid) == MaidStatus.CHEST_FULL) {
+                MaidStatusTracker.clearStatus(maid);
+            }
             if (checkCooldown > 0) {
                 checkCooldown--;
                 return false;
@@ -65,12 +77,16 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
             }
         }
         if (!MaidChestHelper.hasDepositableItems(maid)) {
+            if (inventoryFull) {
+                MaidStatusTracker.setStatus(maid, MaidStatus.INVENTORY_FULL);
+            }
             return false;
         }
         int searchRadius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
         Optional<BlockPos> chest = MaidChestHelper.findLinkedOrNearestChest(level, maid, searchRadius);
         if (chest.isEmpty()) {
             if (inventoryFull) {
+                MaidStatusTracker.setStatus(maid, MaidStatus.INVENTORY_FULL);
                 chestFullBackoff = 60;
             }
             return false;
@@ -82,7 +98,6 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetChest != null) {
-            // Clear active mining/chopping/digging target so she empties her inventory first
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
             BehaviorUtils.setWalkAndLookTargetMemories(maid, targetChest, 0.7f, 2);
         }
@@ -101,14 +116,14 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetChest == null) return;
         if (targetChest.closerToCenterThan(maid.position(), 3.2)) {
-            int moved = MaidChestHelper.getItemHandler(level, targetChest)
-                    .map(handler -> MaidChestHelper.depositGatheredItems(maid, handler))
-                    .orElse(0);
+            int moved = MaidChestHelper.depositGatheredItemsWithOverflow(level, maid, targetChest);
             if (moved > 0) {
                 maid.swing(InteractionHand.MAIN_HAND);
                 maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
+                MaidStatusTracker.clearStatus(maid);
             } else {
-                // Chest is full or unavailable; back off before checking again
+                // Primary + overflow/adjacent chests are all full; back off and show status bubble
+                MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
                 chestFullBackoff = 100;
             }
             targetChest = null;

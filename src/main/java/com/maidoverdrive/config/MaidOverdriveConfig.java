@@ -5,14 +5,18 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec SPEC;
 
-    // AI Optimization
+    // AI Optimization & Global Upgrades
     public static final ForgeConfigSpec.BooleanValue ENABLE_AI_OPTIMIZATION;
     public static final ForgeConfigSpec.DoubleValue AI_CHECK_RATE_MULTIPLIER;
     public static final ForgeConfigSpec.IntValue AI_ACTIVE_RECHECK_TICKS;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_TOOL_SWAP;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_TOOL_RESTOCK_FROM_CHEST;
     public static final ForgeConfigSpec.IntValue TOOL_PROTECT_DURABILITY;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_DEPOSIT;
     public static final ForgeConfigSpec.DoubleValue AUTO_DEPOSIT_THRESHOLD;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_MULTI_CHEST_OVERFLOW;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_LUMBERJACK_SAPLING_RESTOCK;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_DIRECT_DROP_CAPTURE;
     public static final ForgeConfigSpec.BooleanValue ENABLE_STUCK_RECOVERY;
 
     // Task Limits
@@ -20,6 +24,48 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.IntValue MAX_VEIN_BLOCKS;
     public static final ForgeConfigSpec.IntValue MAX_SHOVEL_CLUSTER;
     public static final ForgeConfigSpec.IntValue SEARCH_VERTICAL_RANGE;
+
+    // Lighter (Torch Placer)
+    public static final ForgeConfigSpec.IntValue LIGHTER_MIN_BLOCK_LIGHT;
+    public static final ForgeConfigSpec.IntValue LIGHTER_TORCH_SPACING;
+    public static final ForgeConfigSpec.IntValue LIGHTER_RESTOCK_COUNT;
+    public static final ForgeConfigSpec.BooleanValue LIGHTER_FOLLOW_OWNER;
+
+    // Strip-Miner (Quarry & 3x3 Tunnel)
+    public static final ForgeConfigSpec.IntValue STRIP_MINER_MAX_LENGTH;
+    public static final ForgeConfigSpec.BooleanValue STRIP_MINER_DEFAULT_BRIDGE;
+    public static final ForgeConfigSpec.BooleanValue STRIP_MINER_PLUG_FLUIDS;
+    public static final ForgeConfigSpec.IntValue STRIP_MINER_BLOCKS_PER_CYCLE;
+
+    // Rancher (Breeder / Shearer / Milker / Butcher)
+    public static final ForgeConfigSpec.IntValue RANCHER_DEFAULT_MOB_CAP;
+    public static final ForgeConfigSpec.IntValue RANCHER_DEFAULT_KEEP_COUNT;
+    public static final ForgeConfigSpec.BooleanValue RANCHER_DEFAULT_BUTCHER_MODE;
+    public static final ForgeConfigSpec.BooleanValue RANCHER_SHEAR_SHEEP;
+    public static final ForgeConfigSpec.BooleanValue RANCHER_MILK_COWS;
+    public static final ForgeConfigSpec.BooleanValue RANCHER_COLLECT_DROPS;
+
+    // Sorter (Logistics Porter)
+    public static final ForgeConfigSpec.IntValue SORTER_MAX_OUTPUT_CHESTS;
+    public static final ForgeConfigSpec.IntValue SORTER_STACKS_PER_TRIP;
+    public static final ForgeConfigSpec.IntValue SORTER_SCAN_INTERVAL_TICKS;
+
+    // Crafter (Auto-Crafter)
+    public static final ForgeConfigSpec.IntValue CRAFTER_MAX_RECIPES;
+    public static final ForgeConfigSpec.IntValue CRAFTER_CRAFTS_PER_CYCLE;
+    public static final ForgeConfigSpec.IntValue CRAFTER_SCAN_INTERVAL_TICKS;
+
+    // Trader (Villager Trader)
+    public static final ForgeConfigSpec.IntValue TRADER_MAX_TRADES_PER_CYCLE;
+    public static final ForgeConfigSpec.IntValue TRADER_SCAN_INTERVAL_TICKS;
+
+    // Polish & Immersion
+    public static final ForgeConfigSpec.BooleanValue ENABLE_STATUS_BUBBLES;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_STATUS_ACTIONBAR_HINTS;
+    public static final ForgeConfigSpec.IntValue STATUS_HINT_COOLDOWN_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_WAND_HIGHLIGHTING;
+    public static final ForgeConfigSpec.IntValue WAND_HIGHLIGHT_RANGE;
+    public static final ForgeConfigSpec.BooleanValue COPY_CONFIG_INCLUDES_CHEST;
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
@@ -37,6 +83,9 @@ public final class MaidOverdriveConfig {
         ENABLE_AUTO_TOOL_SWAP = b
                 .comment("Automatically equip the best matching tool from the maid's inventory/backpack and protect low-durability tools.")
                 .define("enableAutoToolSwap", true);
+        ENABLE_TOOL_RESTOCK_FROM_CHEST = b
+                .comment("When a maid has no usable tool left in inventory, automatically walk to her linked chest and swap in a fresh replacement tool.")
+                .define("enableToolRestockFromChest", true);
         TOOL_PROTECT_DURABILITY = b
                 .comment("Stop using a tool when remaining durability reaches this value (0 = allow tools to break).")
                 .defineInRange("toolProtectDurability", 5, 0, 100);
@@ -46,6 +95,15 @@ public final class MaidOverdriveConfig {
         AUTO_DEPOSIT_THRESHOLD = b
                 .comment("Inventory fullness fraction (0.5 - 1.0) that triggers automatic chest deposit.")
                 .defineInRange("autoDepositThreshold", 0.85D, 0.5D, 1.0D);
+        ENABLE_MULTI_CHEST_OVERFLOW = b
+                .comment("Allow maids to spill overflow items into a secondary linked overflow chest or adjacent chests touching their primary chest.")
+                .define("enableMultiChestOverflow", true);
+        ENABLE_LUMBERJACK_SAPLING_RESTOCK = b
+                .comment("Allow Lumberjack maids to restock saplings from their linked chest when they run out.")
+                .define("enableLumberjackSaplingRestock", true);
+        ENABLE_DIRECT_DROP_CAPTURE = b
+                .comment("Directly transfer items dropped from maid actions (kills, shearing, mining, etc.) into the maid's inventory instead of spawning ground entities.")
+                .define("enableDirectDropCapture", true);
         ENABLE_STUCK_RECOVERY = b
                 .comment("Automatically detect and recover maids stuck on ledges or unreachable targets.")
                 .define("enableStuckRecovery", true);
@@ -64,6 +122,111 @@ public final class MaidOverdriveConfig {
         SEARCH_VERTICAL_RANGE = b
                 .comment("Vertical search radius (blocks up and down) for Lumberjack, Miner, and Shoveler tasks.")
                 .defineInRange("searchVerticalRange", 6, 2, 16);
+        b.pop();
+
+        b.push("lighter");
+        LIGHTER_MIN_BLOCK_LIGHT = b
+                .comment("Place a torch whenever block light drops strictly below this level (default 1 = places at block light 0).")
+                .defineInRange("lighterMinBlockLight", 1, 1, 14);
+        LIGHTER_TORCH_SPACING = b
+                .comment("Minimum horizontal spacing (blocks) between torches placed by a Lighter maid.")
+                .defineInRange("lighterTorchSpacing", 6, 2, 16);
+        LIGHTER_RESTOCK_COUNT = b
+                .comment("Number of torches a Lighter maid pulls from her linked chest when restocking.")
+                .defineInRange("lighterRestockCount", 32, 4, 64);
+        LIGHTER_FOLLOW_OWNER = b
+                .comment("Allow Lighter maids to light dark spots around their owner when not in Home Mode.")
+                .define("lighterFollowOwner", true);
+        b.pop();
+
+        b.push("strip_miner");
+        STRIP_MINER_MAX_LENGTH = b
+                .comment("Maximum length (in blocks) of a 3x3 strip-mine tunnel when no quarry corners are linked.")
+                .defineInRange("stripMinerMaxLength", 64, 8, 512);
+        STRIP_MINER_DEFAULT_BRIDGE = b
+                .comment("Default setting for whether Strip-Miner maids bridge over lava/caves under their tunnel floor.")
+                .define("stripMinerDefaultBridge", true);
+        STRIP_MINER_PLUG_FLUIDS = b
+                .comment("Allow Strip-Miner maids to plug lava/water pockets adjacent to the 3x3 tunnel walls.")
+                .define("stripMinerPlugFluids", true);
+        STRIP_MINER_BLOCKS_PER_CYCLE = b
+                .comment("Maximum number of blocks a Strip-Miner maid breaks per work action.")
+                .defineInRange("stripMinerBlocksPerCycle", 3, 1, 9);
+        b.pop();
+
+        b.push("rancher");
+        RANCHER_DEFAULT_MOB_CAP = b
+                .comment("Default per-species animal cap within a Rancher maid's Home Radius.")
+                .defineInRange("rancherDefaultMobCap", 12, 4, 64);
+        RANCHER_DEFAULT_KEEP_COUNT = b
+                .comment("Default minimum number of adult animals of each species a Butcher-mode Rancher leaves alive.")
+                .defineInRange("rancherDefaultKeepCount", 4, 2, 32);
+        RANCHER_DEFAULT_BUTCHER_MODE = b
+                .comment("Default toggle for whether Rancher maids butcher excess animals above the mob cap.")
+                .define("rancherDefaultButcherMode", false);
+        RANCHER_SHEAR_SHEEP = b
+                .comment("Allow Rancher maids to shear wool from sheep directly into their inventory.")
+                .define("rancherShearSheep", true);
+        RANCHER_MILK_COWS = b
+                .comment("Allow Rancher maids to milk cows/mooshrooms into buckets from their inventory or linked chest.")
+                .define("rancherMilkCows", true);
+        RANCHER_COLLECT_DROPS = b
+                .comment("Allow Rancher maids to directly collect eggs and feathers within their Home Radius.")
+                .define("rancherCollectDrops", true);
+        b.pop();
+
+        b.push("sorter");
+        SORTER_MAX_OUTPUT_CHESTS = b
+                .comment("Maximum number of output chests a single Sorter maid can be linked to.")
+                .defineInRange("sorterMaxOutputChests", 16, 1, 32);
+        SORTER_STACKS_PER_TRIP = b
+                .comment("Maximum number of item stacks a Sorter maid carries per delivery trip.")
+                .defineInRange("sorterStacksPerTrip", 6, 1, 27);
+        SORTER_SCAN_INTERVAL_TICKS = b
+                .comment("Ticks between Sorter maid chest scans.")
+                .defineInRange("sorterScanIntervalTicks", 16, 4, 100);
+        b.pop();
+
+        b.push("crafter");
+        CRAFTER_MAX_RECIPES = b
+                .comment("Maximum number of configured crafting recipes per Crafter maid.")
+                .defineInRange("crafterMaxRecipes", 3, 1, 6);
+        CRAFTER_CRAFTS_PER_CYCLE = b
+                .comment("Maximum number of recipe crafts performed per work cycle at the chest.")
+                .defineInRange("crafterCraftsPerCycle", 16, 1, 64);
+        CRAFTER_SCAN_INTERVAL_TICKS = b
+                .comment("Ticks between Crafter maid recipe checks.")
+                .defineInRange("crafterScanIntervalTicks", 20, 4, 100);
+        b.pop();
+
+        b.push("trader");
+        TRADER_MAX_TRADES_PER_CYCLE = b
+                .comment("Maximum number of trades a Trader maid performs per visit to a villager.")
+                .defineInRange("traderMaxTradesPerCycle", 12, 1, 64);
+        TRADER_SCAN_INTERVAL_TICKS = b
+                .comment("Ticks between Trader maid villager/chest checks.")
+                .defineInRange("traderScanIntervalTicks", 20, 4, 100);
+        b.pop();
+
+        b.push("polish");
+        ENABLE_STATUS_BUBBLES = b
+                .comment("Render floating status badges above maids when paused (full inventory, low tool, full chest, etc.).")
+                .define("enableStatusBubbles", true);
+        ENABLE_STATUS_ACTIONBAR_HINTS = b
+                .comment("Show a throttled actionbar hint to the maid's owner when a nearby maid pauses due to an issue.")
+                .define("enableStatusActionbarHints", true);
+        STATUS_HINT_COOLDOWN_SECONDS = b
+                .comment("Minimum seconds between actionbar status hints per maid.")
+                .defineInRange("statusHintCooldownSeconds", 30, 5, 300);
+        ENABLE_WAND_HIGHLIGHTING = b
+                .comment("Render glowing wireframes for Home Mode radius, quarry bounds, and linked chests while holding the Binding Wand.")
+                .define("enableWandHighlighting", true);
+        WAND_HIGHLIGHT_RANGE = b
+                .comment("Max distance (blocks) from player at which owned maids' zones and chests are highlighted when holding the Binding Wand.")
+                .defineInRange("wandHighlightRange", 48, 8, 128);
+        COPY_CONFIG_INCLUDES_CHEST = b
+                .comment("Whether Copy/Paste Maid Config also copies linked chest coordinates.")
+                .define("copyConfigIncludesChest", true);
         b.pop();
 
         SPEC = b.build();

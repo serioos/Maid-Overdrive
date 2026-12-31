@@ -1,18 +1,26 @@
 package com.maidoverdrive.item;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.SorterOutputEntry;
+import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
+import com.maidoverdrive.task.TaskSorter;
+import com.maidoverdrive.task.TaskStripMiner;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -25,29 +33,78 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Optional;
+import java.util.*;
 
 /**
  * Maid Binding Wand:
- * - Shift + Right-Click a storage container (chest/barrel/crate): copies container coordinates.
- * - Shift + Right-Click any other block: copies that block's Registry ID.
- * - Right-Click a Maid you own: applies the copied container as her linked chest OR
- *   toggles the copied block ID inside her current task's active block filter!
+ * - Shift + Right-Click Air: cycles bind mode (Primary/Filter -> Overflow/Output -> Quarry Corners).
+ * - Shift + Right-Click a storage container: copies container coordinates.
+ * - Shift + Right-Click any block: copies block ID (or sets Quarry Corner 1/2 in Quarry mode).
+ * - Shift + Right-Click an owned Maid: copies her full Maid Overdrive config onto the wand!
+ * - Right-Click an owned Maid: links copied container (Primary, Overflow/Output, or Sorter Output),
+ *   applies Quarry corners, toggles block filter, or pastes copied Maid config!
+ * - Holding the wand highlights nearby maids' Home Mode radius, quarry areas, and linked chests.
  */
 public class MaidBindingWandItem extends Item {
     private static final String TAG_MODE = "Mode";
+    private static final String TAG_BIND_TARGET = "BindTarget";
     private static final String MODE_CHEST = "chest";
     private static final String MODE_BLOCK = "block";
+    private static final String MODE_QUARRY = "quarry";
+    private static final String MODE_CONFIG = "config";
+
+    private static final String TARGET_PRIMARY = "primary";
+    private static final String TARGET_OVERFLOW = "overflow";
+    private static final String TARGET_QUARRY = "quarry";
+
     private static final String TAG_CHEST_X = "ChestX";
     private static final String TAG_CHEST_Y = "ChestY";
     private static final String TAG_CHEST_Z = "ChestZ";
     private static final String TAG_BLOCK_ID = "BlockId";
+    private static final String TAG_C1_X = "C1X";
+    private static final String TAG_C1_Y = "C1Y";
+    private static final String TAG_C1_Z = "C1Z";
+    private static final String TAG_C2_X = "C2X";
+    private static final String TAG_C2_Y = "C2Y";
+    private static final String TAG_C2_Z = "C2Z";
+    private static final String TAG_HAS_C1 = "HasC1";
+    private static final String TAG_HAS_C2 = "HasC2";
+    private static final String TAG_COPIED_CONFIG = "CopiedConfig";
+    private static final String TAG_COPIED_FROM = "CopiedFrom";
 
     public MaidBindingWandItem(Properties properties) {
         super(properties);
+    }
+
+    private String getBindTarget(ItemStack stack) {
+        CompoundTag tag = stack.getTag();
+        if (tag == null || !tag.contains(TAG_BIND_TARGET)) {
+            return TARGET_PRIMARY;
+        }
+        return tag.getString(TAG_BIND_TARGET);
+    }
+
+    @Override
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        if (player.isShiftKeyDown()) {
+            if (!level.isClientSide) {
+                CompoundTag tag = stack.getOrCreateTag();
+                String current = getBindTarget(stack);
+                String next = switch (current) {
+                    case TARGET_PRIMARY -> TARGET_OVERFLOW;
+                    case TARGET_OVERFLOW -> TARGET_QUARRY;
+                    default -> TARGET_PRIMARY;
+                };
+                tag.putString(TAG_BIND_TARGET, next);
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.target." + next)
+                                .withStyle(ChatFormatting.LIGHT_PURPLE),
+                        true);
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        }
+        return InteractionResultHolder.pass(stack);
     }
 
     @Override
@@ -59,12 +116,39 @@ public class MaidBindingWandItem extends Item {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
         ItemStack stack = context.getItemInHand();
-
-        BlockEntity be = level.getBlockEntity(pos);
-        boolean isContainer = MaidChestHelper.isStorageContainer(be);
+        String bindTarget = getBindTarget(stack);
 
         if (!level.isClientSide) {
             CompoundTag tag = stack.getOrCreateTag();
+
+            // Quarry corner marking mode
+            if (TARGET_QUARRY.equals(bindTarget)) {
+                tag.putString(TAG_MODE, MODE_QUARRY);
+                if (!tag.getBoolean(TAG_HAS_C1) || tag.getBoolean(TAG_HAS_C2)) {
+                    tag.putInt(TAG_C1_X, pos.getX());
+                    tag.putInt(TAG_C1_Y, pos.getY());
+                    tag.putInt(TAG_C1_Z, pos.getZ());
+                    tag.putBoolean(TAG_HAS_C1, true);
+                    tag.putBoolean(TAG_HAS_C2, false);
+                    player.displayClientMessage(
+                            Component.translatable("message.maidoverdrive.wand.quarry_c1",
+                                    pos.getX(), pos.getY(), pos.getZ()).withStyle(ChatFormatting.GREEN),
+                            true);
+                } else {
+                    tag.putInt(TAG_C2_X, pos.getX());
+                    tag.putInt(TAG_C2_Y, pos.getY());
+                    tag.putInt(TAG_C2_Z, pos.getZ());
+                    tag.putBoolean(TAG_HAS_C2, true);
+                    player.displayClientMessage(
+                            Component.translatable("message.maidoverdrive.wand.quarry_c2",
+                                    pos.getX(), pos.getY(), pos.getZ()).withStyle(ChatFormatting.GREEN),
+                            true);
+                }
+                return InteractionResult.SUCCESS;
+            }
+
+            BlockEntity be = level.getBlockEntity(pos);
+            boolean isContainer = MaidChestHelper.isStorageContainer(be);
             if (isContainer) {
                 tag.putString(TAG_MODE, MODE_CHEST);
                 tag.putInt(TAG_CHEST_X, pos.getX());
@@ -105,6 +189,25 @@ public class MaidBindingWandItem extends Item {
             return InteractionResult.FAIL;
         }
 
+        BlockFilterData current = maid.getOrCreateData(OverdriveTaskDataKeys.BLOCK_FILTER, BlockFilterData.createDefault());
+
+        // Shift + Right-Click Maid: Copy Maid Config onto the wand!
+        if (player.isShiftKeyDown()) {
+            CompoundTag tag = stack.getOrCreateTag();
+            Optional<Tag> encoded = BlockFilterData.CODEC.encodeStart(NbtOps.INSTANCE, current).result();
+            if (encoded.isPresent() && encoded.get() instanceof CompoundTag cfgTag) {
+                tag.putString(TAG_MODE, MODE_CONFIG);
+                tag.put(TAG_COPIED_CONFIG, cfgTag);
+                tag.putString(TAG_COPIED_FROM, maid.getDisplayName().getString());
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.config_copied",
+                                maid.getDisplayName()).withStyle(ChatFormatting.LIGHT_PURPLE),
+                        true);
+                return InteractionResult.CONSUME;
+            }
+            return InteractionResult.FAIL;
+        }
+
         CompoundTag tag = stack.getTag();
         if (tag == null || !tag.contains(TAG_MODE)) {
             player.displayClientMessage(
@@ -114,10 +217,97 @@ public class MaidBindingWandItem extends Item {
         }
 
         String mode = tag.getString(TAG_MODE);
-        BlockFilterData current = maid.getOrCreateData(OverdriveTaskDataKeys.BLOCK_FILTER, BlockFilterData.createDefault());
+        String bindTarget = getBindTarget(stack);
 
+        // Paste Copied Maid Config
+        if (MODE_CONFIG.equals(mode) && tag.contains(TAG_COPIED_CONFIG, Tag.TAG_COMPOUND)) {
+            Optional<BlockFilterData> decoded = BlockFilterData.CODEC
+                    .parse(NbtOps.INSTANCE, tag.getCompound(TAG_COPIED_CONFIG))
+                    .result();
+            if (decoded.isPresent()) {
+                boolean includeChests = MaidOverdriveConfig.COPY_CONFIG_INCLUDES_CHEST.get();
+                BlockFilterData pasted = current.copyFrom(decoded.get(), includeChests);
+                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, pasted);
+                BlockFilterHelper.syncHomeRadius(maid);
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.config_pasted",
+                                maid.getDisplayName()).withStyle(ChatFormatting.LIGHT_PURPLE),
+                        true);
+                return InteractionResult.CONSUME;
+            }
+            return InteractionResult.FAIL;
+        }
+
+        // Apply Quarry Corners to Strip-Miner Maid
+        if (MODE_QUARRY.equals(mode)) {
+            if (!tag.getBoolean(TAG_HAS_C1) || !tag.getBoolean(TAG_HAS_C2)) {
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.quarry_incomplete")
+                                .withStyle(ChatFormatting.YELLOW),
+                        true);
+                return InteractionResult.CONSUME;
+            }
+            BlockPos c1 = new BlockPos(tag.getInt(TAG_C1_X), tag.getInt(TAG_C1_Y), tag.getInt(TAG_C1_Z));
+            BlockPos c2 = new BlockPos(tag.getInt(TAG_C2_X), tag.getInt(TAG_C2_Y), tag.getInt(TAG_C2_Z));
+            StripMinerConfig updatedSm = current.getStripMinerConfig().withCorners(Optional.of(c1), Optional.of(c2));
+            maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withStripMinerConfig(updatedSm));
+            player.displayClientMessage(
+                    Component.translatable("message.maidoverdrive.wand.quarry_linked",
+                            maid.getDisplayName()).withStyle(ChatFormatting.GREEN),
+                    true);
+            return InteractionResult.CONSUME;
+        }
+
+        // Link Chest (Primary / Overflow-Output / Sorter Output)
         if (MODE_CHEST.equals(mode)) {
             BlockPos chestPos = new BlockPos(tag.getInt(TAG_CHEST_X), tag.getInt(TAG_CHEST_Y), tag.getInt(TAG_CHEST_Z));
+
+            // Sorter maid: first chest = Input Chest, additional chests (or Overflow mode) = Output Chests
+            if (maid.getTask() instanceof TaskSorter) {
+                if (TARGET_OVERFLOW.equals(bindTarget)
+                        || (current.getLinkedChest().isPresent() && !current.getLinkedChest().get().equals(chestPos))) {
+                    List<SorterOutputEntry> outputs = new ArrayList<>(current.getSorterOutputs());
+                    boolean removed = outputs.removeIf(e -> e.pos().equals(chestPos));
+                    if (removed) {
+                        maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withSorterOutputs(outputs));
+                        player.displayClientMessage(
+                                Component.translatable("message.maidoverdrive.wand.sorter_output_removed",
+                                        chestPos.getX(), chestPos.getY(), chestPos.getZ(), maid.getDisplayName())
+                                        .withStyle(ChatFormatting.GOLD),
+                                true);
+                    } else {
+                        int max = MaidOverdriveConfig.SORTER_MAX_OUTPUT_CHESTS.get();
+                        if (outputs.size() >= max) {
+                            player.displayClientMessage(
+                                    Component.translatable("message.maidoverdrive.wand.sorter_output_full", max)
+                                            .withStyle(ChatFormatting.RED),
+                                    true);
+                        } else {
+                            outputs.add(new SorterOutputEntry(chestPos, ""));
+                            maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withSorterOutputs(outputs));
+                            player.displayClientMessage(
+                                    Component.translatable("message.maidoverdrive.wand.sorter_output_added",
+                                            chestPos.getX(), chestPos.getY(), chestPos.getZ(), maid.getDisplayName())
+                                            .withStyle(ChatFormatting.GREEN),
+                                    true);
+                        }
+                    }
+                    return InteractionResult.CONSUME;
+                }
+            }
+
+            // Secondary Overflow / Output Chest mode
+            if (TARGET_OVERFLOW.equals(bindTarget)) {
+                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withOverflowChest(Optional.of(chestPos)));
+                player.displayClientMessage(
+                        Component.translatable("message.maidoverdrive.wand.overflow_linked",
+                                chestPos.getX(), chestPos.getY(), chestPos.getZ(), maid.getDisplayName())
+                                .withStyle(ChatFormatting.GOLD),
+                        true);
+                return InteractionResult.CONSUME;
+            }
+
+            // Default: Primary / Input Chest
             maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withLinkedChest(Optional.of(chestPos)));
             player.displayClientMessage(
                     Component.translatable("message.maidoverdrive.wand.chest_linked",
@@ -125,7 +315,10 @@ public class MaidBindingWandItem extends Item {
                             .withStyle(ChatFormatting.AQUA),
                     true);
             return InteractionResult.CONSUME;
-        } else if (MODE_BLOCK.equals(mode)) {
+        }
+
+        // Toggle Block Filter Entry
+        if (MODE_BLOCK.equals(mode)) {
             String blockId = tag.getString(TAG_BLOCK_ID).trim().toLowerCase(Locale.ROOT);
             String taskId = BlockFilterHelper.getTaskId(maid);
             TaskFilterProfile profile = current.getProfile(taskId);
@@ -149,22 +342,45 @@ public class MaidBindingWandItem extends Item {
             }
             return InteractionResult.CONSUME;
         }
+
         return InteractionResult.PASS;
     }
 
     @Override
     public void appendHoverText(ItemStack stack, @Nullable Level level, List<Component> tooltip, TooltipFlag flag) {
+        String bindTarget = getBindTarget(stack);
+        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.mode." + bindTarget)
+                .withStyle(ChatFormatting.LIGHT_PURPLE));
+
         CompoundTag tag = stack.getTag();
-        if (tag != null && MODE_CHEST.equals(tag.getString(TAG_MODE))) {
-            tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.chest",
-                    tag.getInt(TAG_CHEST_X), tag.getInt(TAG_CHEST_Y), tag.getInt(TAG_CHEST_Z))
-                    .withStyle(ChatFormatting.AQUA));
-        } else if (tag != null && MODE_BLOCK.equals(tag.getString(TAG_MODE))) {
-            tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.block",
-                    tag.getString(TAG_BLOCK_ID)).withStyle(ChatFormatting.GREEN));
+        if (tag != null) {
+            String mode = tag.getString(TAG_MODE);
+            if (MODE_CHEST.equals(mode)) {
+                tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.chest",
+                        tag.getInt(TAG_CHEST_X), tag.getInt(TAG_CHEST_Y), tag.getInt(TAG_CHEST_Z))
+                        .withStyle(ChatFormatting.AQUA));
+            } else if (MODE_BLOCK.equals(mode)) {
+                tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.block",
+                        tag.getString(TAG_BLOCK_ID)).withStyle(ChatFormatting.GREEN));
+            } else if (MODE_QUARRY.equals(mode) && tag.getBoolean(TAG_HAS_C1)) {
+                if (tag.getBoolean(TAG_HAS_C2)) {
+                    tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.quarry_both",
+                            tag.getInt(TAG_C1_X), tag.getInt(TAG_C1_Y), tag.getInt(TAG_C1_Z),
+                            tag.getInt(TAG_C2_X), tag.getInt(TAG_C2_Y), tag.getInt(TAG_C2_Z))
+                            .withStyle(ChatFormatting.GREEN));
+                } else {
+                    tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.quarry_one",
+                            tag.getInt(TAG_C1_X), tag.getInt(TAG_C1_Y), tag.getInt(TAG_C1_Z))
+                            .withStyle(ChatFormatting.YELLOW));
+                }
+            } else if (MODE_CONFIG.equals(mode)) {
+                tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.config",
+                        tag.getString(TAG_COPIED_FROM)).withStyle(ChatFormatting.LIGHT_PURPLE));
+            }
         }
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help1").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help2").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help3").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help4").withStyle(ChatFormatting.GRAY));
     }
 }

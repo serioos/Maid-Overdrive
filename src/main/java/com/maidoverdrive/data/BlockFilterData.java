@@ -14,13 +14,16 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.*;
 
 /**
- * Per-maid persistent & synced configuration for Maid Overdrive tasks.
- * Stores an independent TaskFilterProfile per task UID, with separate
- * whitelist and blacklist entry lists so switching tasks or modes never leaks selections,
- * plus per-maid chest linking, auto-deposit toggle, and Home Mode work radius.
+ * Per-maid persistent & synced configuration for all Maid Overdrive tasks.
+ * Stores per-task block filter profiles, primary & overflow chest links, Home Mode work radius,
+ * Strip-Miner quarry corners & tunnel settings, Rancher caps & butcher toggle, Sorter output
+ * chests & rules, Crafter recipes (up to 3), and Trader desired trade items.
  */
 public class BlockFilterData {
     public static final int MAX_WORK_RADIUS = 48;
+    public static final int MAX_SORTER_OUTPUTS = 32;
+    public static final int MAX_CRAFTER_RECIPES = 6;
+    public static final int MAX_TRADER_TARGETS = 16;
 
     /**
      * Pre-compiled O(1) block and tag matcher cached per TaskFilterProfile so scanning
@@ -129,25 +132,11 @@ public class BlockFilterData {
             return new TaskFilterProfile(true, true, true, List.of(), List.of());
         }
 
-        public boolean isWhitelist() {
-            return whitelist;
-        }
-
-        public boolean isVeinMode() {
-            return veinMode;
-        }
-
-        public boolean isAutoReplant() {
-            return autoReplant;
-        }
-
-        public List<String> getWhitelistEntries() {
-            return whitelistEntries;
-        }
-
-        public List<String> getBlacklistEntries() {
-            return blacklistEntries;
-        }
+        public boolean isWhitelist() { return whitelist; }
+        public boolean isVeinMode() { return veinMode; }
+        public boolean isAutoReplant() { return autoReplant; }
+        public List<String> getWhitelistEntries() { return whitelistEntries; }
+        public List<String> getBlacklistEntries() { return blacklistEntries; }
 
         public List<String> getActiveEntries() {
             return whitelist ? whitelistEntries : blacklistEntries;
@@ -183,19 +172,146 @@ public class BlockFilterData {
         }
     }
 
+    /**
+     * Per-maid configuration for Strip-Miner (3x3 Tunnel or Marked Quarry Area).
+     * tunnelDirection: 0=North, 1=East, 2=South, 3=West.
+     */
+    public record StripMinerConfig(
+            Optional<BlockPos> corner1,
+            Optional<BlockPos> corner2,
+            int tunnelDirection,
+            boolean bridgeHazards,
+            boolean quarryMode
+    ) {
+        public static final Codec<StripMinerConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                BlockPos.CODEC.optionalFieldOf("corner1").forGetter(StripMinerConfig::corner1),
+                BlockPos.CODEC.optionalFieldOf("corner2").forGetter(StripMinerConfig::corner2),
+                Codec.INT.optionalFieldOf("tunnel_direction", 0).forGetter(StripMinerConfig::tunnelDirection),
+                Codec.BOOL.optionalFieldOf("bridge_hazards", true).forGetter(StripMinerConfig::bridgeHazards),
+                Codec.BOOL.optionalFieldOf("quarry_mode", false).forGetter(StripMinerConfig::quarryMode)
+        ).apply(instance, StripMinerConfig::new));
+
+        public static StripMinerConfig createDefault() {
+            return new StripMinerConfig(Optional.empty(), Optional.empty(), 0, true, false);
+        }
+
+        public boolean hasMarkedArea() {
+            return corner1.isPresent() && corner2.isPresent();
+        }
+
+        public StripMinerConfig withCorners(Optional<BlockPos> c1, Optional<BlockPos> c2) {
+            boolean qm = c1.isPresent() && c2.isPresent() ? true : quarryMode;
+            return new StripMinerConfig(c1, c2, tunnelDirection, bridgeHazards, qm);
+        }
+
+        public StripMinerConfig withTunnelDirection(int dir) {
+            return new StripMinerConfig(corner1, corner2, Math.floorMod(dir, 4), bridgeHazards, quarryMode);
+        }
+
+        public StripMinerConfig withBridgeHazards(boolean bridge) {
+            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridge, quarryMode);
+        }
+
+        public StripMinerConfig withQuarryMode(boolean quarry) {
+            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridgeHazards, quarry);
+        }
+    }
+
+    /**
+     * Per-maid configuration for Rancher (Breeder / Shearer / Milker / Butcher).
+     */
+    public record RancherConfig(
+            int mobCap,
+            int keepCount,
+            boolean butcherMode,
+            boolean shearSheep,
+            boolean milkCows
+    ) {
+        public static final Codec<RancherConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                Codec.INT.optionalFieldOf("mob_cap", 12).forGetter(RancherConfig::mobCap),
+                Codec.INT.optionalFieldOf("keep_count", 4).forGetter(RancherConfig::keepCount),
+                Codec.BOOL.optionalFieldOf("butcher_mode", false).forGetter(RancherConfig::butcherMode),
+                Codec.BOOL.optionalFieldOf("shear_sheep", true).forGetter(RancherConfig::shearSheep),
+                Codec.BOOL.optionalFieldOf("milk_cows", true).forGetter(RancherConfig::milkCows)
+        ).apply(instance, RancherConfig::new));
+
+        public static RancherConfig createDefault() {
+            return new RancherConfig(12, 4, false, true, true);
+        }
+
+        public RancherConfig withMobCap(int newCap) {
+            int clamped = Math.max(4, Math.min(64, newCap));
+            return new RancherConfig(clamped, Math.min(keepCount, clamped), butcherMode, shearSheep, milkCows);
+        }
+
+        public RancherConfig withKeepCount(int newKeep) {
+            int clamped = Math.max(2, Math.min(Math.min(32, mobCap), newKeep));
+            return new RancherConfig(mobCap, clamped, butcherMode, shearSheep, milkCows);
+        }
+
+        public RancherConfig withButcherMode(boolean butcher) {
+            return new RancherConfig(mobCap, keepCount, butcher, shearSheep, milkCows);
+        }
+
+        public RancherConfig withShearSheep(boolean shear) {
+            return new RancherConfig(mobCap, keepCount, butcherMode, shear, milkCows);
+        }
+
+        public RancherConfig withMilkCows(boolean milk) {
+            return new RancherConfig(mobCap, keepCount, butcherMode, shearSheep, milk);
+        }
+    }
+
+    /**
+     * A single output chest entry for a Sorter maid.
+     * filter: empty = auto-match items already inside chest;
+     *         "@modid" = match mod namespace;
+     *         "#namespace:tag" = match item tag;
+     *         "namespace:item" = match specific item ID (comma-separated allowed).
+     */
+    public record SorterOutputEntry(BlockPos pos, String filter) {
+        public static final Codec<SorterOutputEntry> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                BlockPos.CODEC.fieldOf("pos").forGetter(SorterOutputEntry::pos),
+                Codec.STRING.optionalFieldOf("filter", "").forGetter(SorterOutputEntry::filter)
+        ).apply(instance, SorterOutputEntry::new));
+
+        public SorterOutputEntry withFilter(String newFilter) {
+            return new SorterOutputEntry(pos, newFilter == null ? "" : newFilter.trim());
+        }
+    }
+
     public static final Codec<BlockFilterData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.unboundedMap(Codec.STRING, TaskFilterProfile.CODEC)
                     .optionalFieldOf("profiles", Map.of())
                     .forGetter(BlockFilterData::getProfiles),
             BlockPos.CODEC.optionalFieldOf("linked_chest").forGetter(BlockFilterData::getLinkedChest),
             Codec.BOOL.optionalFieldOf("auto_deposit", true).forGetter(BlockFilterData::isAutoDeposit),
-            Codec.INT.optionalFieldOf("work_radius", 0).forGetter(BlockFilterData::getWorkRadius)
+            Codec.INT.optionalFieldOf("work_radius", 0).forGetter(BlockFilterData::getWorkRadius),
+            BlockPos.CODEC.optionalFieldOf("overflow_chest").forGetter(BlockFilterData::getOverflowChest),
+            Codec.BOOL.optionalFieldOf("use_adjacent_overflow", true).forGetter(BlockFilterData::isUseAdjacentOverflow),
+            StripMinerConfig.CODEC.optionalFieldOf("strip_miner", StripMinerConfig.createDefault())
+                    .forGetter(BlockFilterData::getStripMinerConfig),
+            RancherConfig.CODEC.optionalFieldOf("rancher", RancherConfig.createDefault())
+                    .forGetter(BlockFilterData::getRancherConfig),
+            SorterOutputEntry.CODEC.listOf().optionalFieldOf("sorter_outputs", List.of())
+                    .forGetter(BlockFilterData::getSorterOutputs),
+            Codec.STRING.listOf().optionalFieldOf("crafter_recipes", List.of())
+                    .forGetter(BlockFilterData::getCrafterRecipes),
+            Codec.STRING.listOf().optionalFieldOf("trader_targets", List.of())
+                    .forGetter(BlockFilterData::getTraderTargets)
     ).apply(instance, BlockFilterData::new));
 
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
     private final boolean autoDeposit;
     private final int workRadius;
+    private final Optional<BlockPos> overflowChest;
+    private final boolean useAdjacentOverflow;
+    private final StripMinerConfig stripMinerConfig;
+    private final RancherConfig rancherConfig;
+    private final List<SorterOutputEntry> sorterOutputs;
+    private final List<String> crafterRecipes;
+    private final List<String> traderTargets;
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest) {
         this(profiles, linkedChest, true, 0);
@@ -207,54 +323,131 @@ public class BlockFilterData {
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest,
                            boolean autoDeposit, int workRadius) {
+        this(profiles, linkedChest, autoDeposit, workRadius, Optional.empty(), true,
+                StripMinerConfig.createDefault(), RancherConfig.createDefault(),
+                List.of(), List.of(), List.of());
+    }
+
+    public BlockFilterData(Map<String, TaskFilterProfile> profiles,
+                           Optional<BlockPos> linkedChest,
+                           boolean autoDeposit,
+                           int workRadius,
+                           Optional<BlockPos> overflowChest,
+                           boolean useAdjacentOverflow,
+                           StripMinerConfig stripMinerConfig,
+                           RancherConfig rancherConfig,
+                           List<SorterOutputEntry> sorterOutputs,
+                           List<String> crafterRecipes,
+                           List<String> traderTargets) {
         this.profiles = new LinkedHashMap<>(profiles);
-        this.linkedChest = linkedChest;
+        this.linkedChest = linkedChest != null ? linkedChest : Optional.empty();
         this.autoDeposit = autoDeposit;
         this.workRadius = Math.max(0, Math.min(workRadius, MAX_WORK_RADIUS));
+        this.overflowChest = overflowChest != null ? overflowChest : Optional.empty();
+        this.useAdjacentOverflow = useAdjacentOverflow;
+        this.stripMinerConfig = stripMinerConfig != null ? stripMinerConfig : StripMinerConfig.createDefault();
+        this.rancherConfig = rancherConfig != null ? rancherConfig : RancherConfig.createDefault();
+        this.sorterOutputs = Collections.unmodifiableList(new ArrayList<>(sorterOutputs != null ? sorterOutputs : List.of()));
+        this.crafterRecipes = Collections.unmodifiableList(new ArrayList<>(crafterRecipes != null ? crafterRecipes : List.of()));
+        this.traderTargets = Collections.unmodifiableList(new ArrayList<>(traderTargets != null ? traderTargets : List.of()));
     }
 
     public static BlockFilterData createDefault() {
         return new BlockFilterData(Map.of(), Optional.empty(), true, 0);
     }
 
-    public Map<String, TaskFilterProfile> getProfiles() {
-        return profiles;
-    }
-
+    public Map<String, TaskFilterProfile> getProfiles() { return profiles; }
     public TaskFilterProfile getProfile(String taskId) {
         return profiles.getOrDefault(taskId, TaskFilterProfile.createDefault());
     }
+    public Optional<BlockPos> getLinkedChest() { return linkedChest; }
+    public boolean isAutoDeposit() { return autoDeposit; }
+    public int getWorkRadius() { return workRadius; }
+    public Optional<BlockPos> getOverflowChest() { return overflowChest; }
+    public boolean isUseAdjacentOverflow() { return useAdjacentOverflow; }
+    public StripMinerConfig getStripMinerConfig() { return stripMinerConfig; }
+    public RancherConfig getRancherConfig() { return rancherConfig; }
+    public List<SorterOutputEntry> getSorterOutputs() { return sorterOutputs; }
+    public List<String> getCrafterRecipes() { return crafterRecipes; }
+    public List<String> getTraderTargets() { return traderTargets; }
 
     public BlockFilterData withProfile(String taskId, TaskFilterProfile profile) {
         Map<String, TaskFilterProfile> next = new LinkedHashMap<>(this.profiles);
         next.put(taskId, profile);
-        return new BlockFilterData(next, this.linkedChest, this.autoDeposit, this.workRadius);
-    }
-
-    public Optional<BlockPos> getLinkedChest() {
-        return linkedChest;
+        return new BlockFilterData(next, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
     }
 
     public BlockFilterData withLinkedChest(Optional<BlockPos> newChest) {
-        return new BlockFilterData(this.profiles, newChest, this.autoDeposit, this.workRadius);
-    }
-
-    public boolean isAutoDeposit() {
-        return autoDeposit;
+        return new BlockFilterData(profiles, newChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
     }
 
     public BlockFilterData withAutoDeposit(boolean newAutoDeposit) {
-        return new BlockFilterData(this.profiles, this.linkedChest, newAutoDeposit, this.workRadius);
-    }
-
-    /**
-     * Custom Home Mode work radius in blocks (0 = use Touhou Little Maid's default radius).
-     */
-    public int getWorkRadius() {
-        return workRadius;
+        return new BlockFilterData(profiles, linkedChest, newAutoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
     }
 
     public BlockFilterData withWorkRadius(int newWorkRadius) {
-        return new BlockFilterData(this.profiles, this.linkedChest, this.autoDeposit, newWorkRadius);
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, newWorkRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withOverflowChest(Optional<BlockPos> newOverflow) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, newOverflow,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withUseAdjacentOverflow(boolean adjacent) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                adjacent, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withStripMinerConfig(StripMinerConfig cfg) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, cfg, rancherConfig, sorterOutputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withRancherConfig(RancherConfig cfg) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, cfg, sorterOutputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withSorterOutputs(List<SorterOutputEntry> outputs) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, outputs, crafterRecipes, traderTargets);
+    }
+
+    public BlockFilterData withCrafterRecipes(List<String> recipes) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, recipes, traderTargets);
+    }
+
+    public BlockFilterData withTraderTargets(List<String> targets) {
+        return new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest,
+                useAdjacentOverflow, stripMinerConfig, rancherConfig, sorterOutputs, crafterRecipes, targets);
+    }
+
+    /**
+     * Copies settings from another maid's BlockFilterData onto this maid, optionally preserving
+     * this maid's own chest links if includeChests is false.
+     */
+    public BlockFilterData copyFrom(BlockFilterData source, boolean includeChests) {
+        return new BlockFilterData(
+                source.getProfiles(),
+                includeChests ? source.getLinkedChest() : this.linkedChest,
+                source.isAutoDeposit(),
+                source.getWorkRadius(),
+                includeChests ? source.getOverflowChest() : this.overflowChest,
+                source.isUseAdjacentOverflow(),
+                includeChests ? source.getStripMinerConfig()
+                        : this.stripMinerConfig
+                                .withTunnelDirection(source.getStripMinerConfig().tunnelDirection())
+                                .withBridgeHazards(source.getStripMinerConfig().bridgeHazards()),
+                source.getRancherConfig(),
+                includeChests ? source.getSorterOutputs() : this.sorterOutputs,
+                source.getCrafterRecipes(),
+                source.getTraderTargets()
+        );
     }
 }

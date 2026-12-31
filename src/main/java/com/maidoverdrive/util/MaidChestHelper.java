@@ -1,28 +1,32 @@
 package com.maidoverdrive.util;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.CampfireBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Predicate;
 
 /**
  * Helper for finding a maid's linked (or nearest) container via chunk BlockEntity maps,
- * checking inventory space, and safely depositing/extracting items.
+ * resolving multi-chest overflow / adjacent output chests, checking inventory space,
+ * and safely depositing/extracting items.
  */
 public final class MaidChestHelper {
 
@@ -80,7 +84,7 @@ public final class MaidChestHelper {
     }
 
     public static Optional<IItemHandler> getItemHandler(ServerLevel level, BlockPos pos) {
-        if (!level.isLoaded(pos)) {
+        if (pos == null || !level.isLoaded(pos)) {
             return Optional.empty();
         }
         BlockEntity be = level.getBlockEntity(pos);
@@ -88,6 +92,151 @@ public final class MaidChestHelper {
             return Optional.empty();
         }
         return be.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve();
+    }
+
+    /**
+     * If pos is half of a vanilla double chest, returns the other half's BlockPos so we don't
+     * treat the partner half as a separate adjacent chest.
+     */
+    public static Optional<BlockPos> getDoubleChestPartner(ServerLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            return Optional.empty();
+        }
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof ChestBlock && state.hasProperty(ChestBlock.TYPE)) {
+            ChestType type = state.getValue(ChestBlock.TYPE);
+            if (type != ChestType.SINGLE) {
+                Direction connected = ChestBlock.getConnectedDirection(state);
+                return Optional.of(pos.relative(connected));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Finds distinct storage containers directly touching primaryPos (all 6 neighbors, plus
+     * neighbors of the double-chest partner half if primaryPos is a double chest), excluding
+     * primaryPos itself and its double-chest partner.
+     */
+    public static List<BlockPos> findAdjacentChests(ServerLevel level, BlockPos primaryPos) {
+        List<BlockPos> result = new ArrayList<>();
+        if (primaryPos == null || !level.isLoaded(primaryPos)) {
+            return result;
+        }
+        Set<BlockPos> excluded = new HashSet<>();
+        excluded.add(primaryPos.immutable());
+        Optional<BlockPos> partner = getDoubleChestPartner(level, primaryPos);
+        partner.ifPresent(p -> excluded.add(p.immutable()));
+
+        List<BlockPos> origins = new ArrayList<>();
+        origins.add(primaryPos);
+        partner.ifPresent(origins::add);
+
+        Set<BlockPos> seen = new HashSet<>(excluded);
+        for (BlockPos origin : origins) {
+            for (Direction dir : Direction.values()) {
+                BlockPos neighbor = origin.relative(dir);
+                if (seen.contains(neighbor) || !level.isLoaded(neighbor)) {
+                    continue;
+                }
+                BlockEntity be = level.getBlockEntity(neighbor);
+                if (isStorageContainer(be)) {
+                    BlockPos imm = neighbor.immutable();
+                    result.add(imm);
+                    seen.add(imm);
+                    // Avoid adding both halves of an adjacent double chest twice
+                    getDoubleChestPartner(level, imm).ifPresent(p -> seen.add(p.immutable()));
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Finds the first adjacent storage chest touching primaryPos (used by Crafter, Trader,
+     * and Chef separate output chest).
+     */
+    public static Optional<BlockPos> findAdjacentOutputChest(ServerLevel level, BlockPos primaryPos) {
+        List<BlockPos> adj = findAdjacentChests(level, primaryPos);
+        return adj.isEmpty() ? Optional.empty() : Optional.of(adj.get(0));
+    }
+
+    /**
+     * Resolves the ordered list of deposit chest positions for a maid:
+     * 1. Primary chest
+     * 2. Linked secondary overflow chest (if configured)
+     * 3. Adjacent chests touching primary chest (if multi-chest overflow is enabled)
+     */
+    public static List<BlockPos> getDepositChestPositions(ServerLevel level, EntityMaid maid, BlockPos primaryPos) {
+        List<BlockPos> positions = new ArrayList<>();
+        Set<BlockPos> seen = new HashSet<>();
+        if (primaryPos != null && level.isLoaded(primaryPos) && getItemHandler(level, primaryPos).isPresent()) {
+            positions.add(primaryPos.immutable());
+            seen.add(primaryPos.immutable());
+            getDoubleChestPartner(level, primaryPos).ifPresent(p -> seen.add(p.immutable()));
+        }
+
+        BlockFilterData data = BlockFilterHelper.getFilterData(maid);
+        boolean overflowGlobal = MaidOverdriveConfig.ENABLE_MULTI_CHEST_OVERFLOW.get();
+        if (overflowGlobal && data.getOverflowChest().isPresent()) {
+            BlockPos ov = data.getOverflowChest().get();
+            if (!seen.contains(ov) && level.isLoaded(ov) && getItemHandler(level, ov).isPresent()) {
+                positions.add(ov.immutable());
+                seen.add(ov.immutable());
+                getDoubleChestPartner(level, ov).ifPresent(p -> seen.add(p.immutable()));
+            }
+        }
+        if (overflowGlobal && data.isUseAdjacentOverflow() && primaryPos != null) {
+            for (BlockPos adj : findAdjacentChests(level, primaryPos)) {
+                if (!seen.contains(adj)) {
+                    positions.add(adj);
+                    seen.add(adj);
+                }
+            }
+        }
+        return positions;
+    }
+
+    /**
+     * Inserts an ItemStack into primaryChest, spilling into the maid's overflow chest and
+     * adjacent chests when multi-chest overflow is enabled. Returns any remaining uninserted stack.
+     */
+    public static ItemStack insertWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest, ItemStack stack) {
+        if (stack.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack remaining = stack.copy();
+        for (BlockPos pos : getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = getItemHandler(level, pos);
+            if (handlerOpt.isEmpty()) continue;
+            remaining = ItemHandlerHelper.insertItemStacked(handlerOpt.get(), remaining, false);
+            if (remaining.isEmpty()) {
+                return ItemStack.EMPTY;
+            }
+        }
+        return remaining;
+    }
+
+    /**
+     * Checks whether at least one item from stack can fit into primaryChest or any of its overflow chests.
+     */
+    public static boolean canInsertAtLeastOneWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest, ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        for (BlockPos pos : getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = getItemHandler(level, pos);
+            if (handlerOpt.isEmpty()) continue;
+            ItemStack remainder = ItemHandlerHelper.insertItemStacked(handlerOpt.get(), stack.copy(), true);
+            if (remainder.getCount() < stack.getCount()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean canInsertAtLeastOne(IItemHandler chest, ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        ItemStack remainder = ItemHandlerHelper.insertItemStacked(chest, stack.copy(), true);
+        return remainder.getCount() < stack.getCount();
     }
 
     /**
@@ -186,6 +335,23 @@ public final class MaidChestHelper {
         return movedStacks;
     }
 
+    /**
+     * Deposits gathered items into primaryChest, automatically spilling into overflow/adjacent chests
+     * if primaryChest fills up.
+     */
+    public static int depositGatheredItemsWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest) {
+        int totalMoved = 0;
+        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
+            if (handlerOpt.isEmpty()) continue;
+            totalMoved += depositGatheredItems(maid, handlerOpt.get());
+            if (!hasDepositableItems(maid)) {
+                break;
+            }
+        }
+        return totalMoved;
+    }
+
     private static boolean shouldAlwaysKeepInMaid(ItemStack stack) {
         Item item = stack.getItem();
         return item instanceof DiggerItem
@@ -213,6 +379,41 @@ public final class MaidChestHelper {
             }
         }
         return ItemStack.EMPTY;
+    }
+
+    /**
+     * Extracts up to maxCount items matching predicate from primaryChest or any overflow/adjacent chest.
+     */
+    public static ItemStack extractMatchingWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                                        Predicate<ItemStack> predicate, int maxCount) {
+        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
+            if (handlerOpt.isEmpty()) continue;
+            ItemStack found = extractMatching(handlerOpt.get(), predicate, maxCount);
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /**
+     * Checks if primaryChest (or any overflow/adjacent chest) contains at least one item matching predicate.
+     */
+    public static boolean containsMatchingWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                                       Predicate<ItemStack> predicate) {
+        for (BlockPos chestPos : getDepositChestPositions(level, maid, primaryChest)) {
+            Optional<IItemHandler> handlerOpt = getItemHandler(level, chestPos);
+            if (handlerOpt.isEmpty()) continue;
+            IItemHandler h = handlerOpt.get();
+            for (int i = 0; i < h.getSlots(); i++) {
+                ItemStack s = h.getStackInSlot(i);
+                if (!s.isEmpty() && predicate.test(s)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private MaidChestHelper() {}
