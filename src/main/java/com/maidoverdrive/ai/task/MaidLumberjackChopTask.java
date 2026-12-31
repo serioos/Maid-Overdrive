@@ -9,22 +9,26 @@ import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
-import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fells a verified natural vanilla or modded tree top-down and optionally replants the matching sapling.
+ * Fells a verified natural vanilla or modded tree top-down and reliably replants
+ * the matching sapling at the tree base via direct canSurvive + setBlock.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
-    private static final double REACH_DIST = 3.8;
+    private static final double REACH_DIST = 4.2;
 
     public MaidLumberjackChopTask() {
         super(ImmutableMap.of(
@@ -42,33 +46,46 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
-            BlockPos basePos = tracker.currentBlockPosition();
-            BlockState baseState = level.getBlockState(basePos);
+            BlockPos targetPos = tracker.currentBlockPosition().immutable();
+            BlockState baseState = level.getBlockState(targetPos);
 
             if (BlockFilterHelper.matchesLogFilter(maid, baseState)
                     && MaidToolHelper.equipBestTool(maid, MaidToolHelper::isAxe)) {
 
                 Block logBlock = baseState.getBlock();
                 TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
+                List<BlockPos> felledPositions = new ArrayList<>();
 
                 if (profile.isVeinMode()) {
-                    List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, basePos, logBlock);
+                    List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
                     for (BlockPos logPos : treeLogs) {
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)) {
                             if (!MaidToolHelper.equipBestTool(maid, MaidToolHelper::isAxe)) {
                                 break;
                             }
                         }
-                        MaidToolHelper.breakBlockWithTool(level, maid, logPos);
+                        if (MaidToolHelper.breakBlockWithTool(level, maid, logPos)) {
+                            felledPositions.add(logPos);
+                        }
                     }
                 } else {
-                    MaidToolHelper.breakBlockWithTool(level, maid, basePos);
+                    if (MaidToolHelper.breakBlockWithTool(level, maid, targetPos)) {
+                        felledPositions.add(targetPos);
+                    }
                 }
 
-                // Auto-replant matching vanilla or modded sapling if enabled
-                if (profile.isAutoReplant() && level.getBlockState(basePos).isAir()
-                        && TreeDetector.isValidTreeGround(level, basePos.below(), level.getBlockState(basePos.below()))) {
-                    tryReplantSapling(maid, basePos, logBlock);
+                // Auto-replant sapling at the lowest felled log position sitting on valid soil
+                if (profile.isAutoReplant() && !felledPositions.isEmpty()) {
+                    // felledPositions is sorted top-down, so iterate from bottom-up
+                    for (int i = felledPositions.size() - 1; i >= 0; i--) {
+                        BlockPos candidate = felledPositions.get(i);
+                        if (level.getBlockState(candidate).isAir()
+                                && TreeDetector.isValidTreeGround(level, candidate.below(), level.getBlockState(candidate.below()))) {
+                            if (tryReplantSapling(level, maid, candidate, logBlock)) {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -77,17 +94,32 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
         });
     }
 
-    private void tryReplantSapling(EntityMaid maid, BlockPos basePos, Block logBlock) {
-        IItemHandler inv = maid.getAvailableInv(false);
+    private boolean tryReplantSapling(ServerLevel level, EntityMaid maid, BlockPos plantPos, Block logBlock) {
+        IItemHandler inv = maid.getAvailableInv(true);
         int slot = TreeDetector.findMatchingSaplingSlot(inv, logBlock);
         if (slot < 0) {
-            return;
+            return false;
         }
-        ItemStack single = inv.extractItem(slot, 1, false);
-        if (!single.isEmpty()) {
-            if (!maid.placeItemBlock(basePos, single)) {
-                inv.insertItem(slot, single, false);
-            }
+        ItemStack peek = inv.getStackInSlot(slot);
+        if (!(peek.getItem() instanceof BlockItem blockItem)) {
+            return false;
+        }
+        BlockState saplingState = blockItem.getBlock().defaultBlockState();
+        if (!saplingState.canSurvive(level, plantPos)) {
+            return false;
+        }
+        ItemStack extracted = inv.extractItem(slot, 1, false);
+        if (extracted.isEmpty()) {
+            return false;
+        }
+        if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
+            level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
+                    SoundSource.BLOCKS, 0.8f, 1.0f);
+            maid.swing(InteractionHand.MAIN_HAND);
+            return true;
+        } else {
+            inv.insertItem(slot, extracted, false);
+            return false;
         }
     }
 }

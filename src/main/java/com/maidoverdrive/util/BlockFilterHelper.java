@@ -43,7 +43,8 @@ public final class BlockFilterHelper {
         if (OverdriveTaskDataKeys.BLOCK_FILTER == null) {
             return BlockFilterData.createDefault();
         }
-        return maid.getOrCreateData(OverdriveTaskDataKeys.BLOCK_FILTER, BlockFilterData.createDefault());
+        BlockFilterData data = maid.getOrCreateData(OverdriveTaskDataKeys.BLOCK_FILTER, BlockFilterData.createDefault());
+        return data != null ? data : BlockFilterData.createDefault();
     }
 
     public static TaskFilterProfile getProfile(EntityMaid maid) {

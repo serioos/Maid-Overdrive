@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -28,34 +29,30 @@ public final class TreeDetector {
     private static final int MAX_CANOPY_CHECKS = 400;
 
     /**
-     * Checks if pos is the lowest reachable log of a natural vanilla or modded tree.
+     * Checks if pos belongs to a natural vanilla or modded tree (works even if the
+     * tree's bottom log is buried in dirt or on a hillside!).
      */
-    public static boolean isNaturalTreeBase(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
+    public static boolean isNaturalTreeLog(ServerLevel level, EntityMaid maid, BlockPos pos) {
+        BlockPos origin = pos.immutable();
+        BlockState state = level.getBlockState(origin);
         if (!BlockFilterHelper.matchesLogFilter(maid, state)) {
             return false;
         }
-        // Only target the base log of a trunk so she fells cleanly from the ground up
-        BlockState below = level.getBlockState(pos.below());
-        if (isMatchingTreeLog(maid, below, state.getBlock())) {
-            return false;
-        }
-        if (!isValidTreeGround(level, pos.below(), below)) {
-            return false;
-        }
-        return !collectTreeLogs(level, maid, pos, state.getBlock()).isEmpty();
+        return !collectTreeLogs(level, maid, origin, state.getBlock()).isEmpty();
     }
 
     /**
-     * Collects connected tree logs (vanilla & modded, including multi-block/diagonal trunks & branches)
-     * in top-down order. Returns empty if player building blocks frame the trunk or no natural canopy exists.
+     * Collects connected tree logs (vanilla & modded, searching dy -1..+1 so buried roots,
+     * 2x2 trunks, and twisted branches are all felled cleanly) in top-down order.
+     * Returns empty if player building blocks frame the trunk or no natural canopy exists.
      */
     public static List<BlockPos> collectTreeLogs(ServerLevel level, EntityMaid maid, BlockPos startPos, Block startBlock) {
+        BlockPos origin = startPos.immutable();
         int maxLogs = MaidOverdriveConfig.MAX_TREE_LOGS.get();
         Set<BlockPos> visitedLogs = new HashSet<>();
         Queue<BlockPos> queue = new ArrayDeque<>();
-        queue.add(startPos);
-        visitedLogs.add(startPos);
+        queue.add(origin);
+        visitedLogs.add(origin);
 
         int naturalLeavesFound = 0;
         int structureBlocksAdjacent = 0;
@@ -64,7 +61,7 @@ public final class TreeDetector {
             BlockPos current = queue.poll();
 
             for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = 0; dy <= 1; dy++) {
+                for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
                         BlockPos next = current.offset(dx, dy, dz);
@@ -87,9 +84,9 @@ public final class TreeDetector {
             }
         }
 
-        // Expanded canopy halo around top logs so tall/wide modded trees (redwoods, palms, BOP, etc.) are detected
+        // Expanded canopy halo around top logs so tall/wide modded trees are always detected
         if (naturalLeavesFound < 2) {
-            int topY = visitedLogs.stream().mapToInt(p -> p.getY()).max().orElse(startPos.getY());
+            int topY = visitedLogs.stream().mapToInt(p -> p.getY()).max().orElse(origin.getY());
             int checked = 0;
             outer:
             for (BlockPos logPos : visitedLogs) {
@@ -128,21 +125,18 @@ public final class TreeDetector {
 
     private static boolean isNaturalCanopy(BlockState state) {
         if (state.isAir()) return false;
-        // Any block tagged #minecraft:leaves or extending LeavesBlock (respecting PERSISTENT = false)
         if (state.is(BlockTags.LEAVES) || state.getBlock() instanceof LeavesBlock) {
             if (state.hasProperty(LeavesBlock.PERSISTENT)) {
                 return !state.getValue(LeavesBlock.PERSISTENT);
             }
             return true;
         }
-        // Vanilla nether fungi & mangrove
         if (state.is(Blocks.NETHER_WART_BLOCK)
                 || state.is(Blocks.WARPED_WART_BLOCK)
                 || state.is(Blocks.SHROOMLIGHT)
                 || state.is(Blocks.MANGROVE_ROOTS)) {
             return true;
         }
-        // Modded foliage/fronds/leaves that may not use the vanilla LeavesBlock class or tag
         ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
         if (key != null) {
             String path = key.getPath();
@@ -188,7 +182,6 @@ public final class TreeDetector {
                 || state.is(Blocks.NETHERRACK)) {
             return true;
         }
-        // Allow modded natural soils/grasses/roots (solid non-building blocks)
         return state.isSolidRender(level, groundPos)
                 && !state.is(BlockTags.STONE_BRICKS)
                 && !state.is(Blocks.COBBLESTONE)
@@ -196,7 +189,8 @@ public final class TreeDetector {
     }
 
     /**
-     * Finds the best matching sapling slot in the maid's inventory for a felled vanilla OR modded log.
+     * Finds the best matching sapling slot in the maid's inventory (exact species first,
+     * then same-prefix modded sapling, then any sapling the player gave her).
      */
     public static int findMatchingSaplingSlot(IItemHandler inv, Block logBlock) {
         // 1. Exact vanilla match
@@ -209,39 +203,40 @@ public final class TreeDetector {
             }
         }
 
-        // 2. Smart modded match by namespace + wood prefix (e.g. "biomesoplenty:jacaranda_log" -> "jacaranda")
+        // 2. Smart modded match by namespace + wood prefix, with fallback to any sapling
         ResourceLocation logKey = ForgeRegistries.BLOCKS.getKey(logBlock);
-        if (logKey != null) {
-            String ns = logKey.getNamespace();
-            String prefix = extractWoodPrefix(logKey.getPath());
-            int fallbackSaplingSlot = -1;
+        String ns = logKey != null ? logKey.getNamespace() : "";
+        String prefix = logKey != null ? extractWoodPrefix(logKey.getPath()) : "";
 
-            for (int i = 0; i < inv.getSlots(); i++) {
-                ItemStack stack = inv.getStackInSlot(i);
-                if (stack.isEmpty()) continue;
-                ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(stack.getItem());
-                if (itemKey == null) continue;
-                String itemPath = itemKey.getPath();
+        int prefixFallback = -1;
+        int anySaplingFallback = -1;
 
-                boolean isSaplingItem = stack.is(ItemTags.SAPLINGS)
-                        || itemPath.contains("sapling")
-                        || itemPath.contains("propagule")
-                        || itemPath.contains("fungus");
-                if (!isSaplingItem) continue;
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack stack = inv.getStackInSlot(i);
+            if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) continue;
+            ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(stack.getItem());
+            if (itemKey == null) continue;
+            String itemPath = itemKey.getPath();
 
-                if (!prefix.isEmpty() && itemKey.getNamespace().equals(ns) && itemPath.contains(prefix)) {
-                    return i;
-                }
-                if (!prefix.isEmpty() && itemPath.contains(prefix)) {
-                    fallbackSaplingSlot = i;
-                }
+            boolean isSaplingItem = stack.is(ItemTags.SAPLINGS)
+                    || itemPath.contains("sapling")
+                    || itemPath.contains("propagule")
+                    || itemPath.contains("fungus");
+            if (!isSaplingItem) continue;
+
+            if (!prefix.isEmpty() && itemKey.getNamespace().equals(ns) && itemPath.contains(prefix)) {
+                return i;
             }
-            if (fallbackSaplingSlot >= 0) {
-                return fallbackSaplingSlot;
+            if (!prefix.isEmpty() && itemPath.contains(prefix) && prefixFallback < 0) {
+                prefixFallback = i;
+            }
+            if (anySaplingFallback < 0) {
+                anySaplingFallback = i;
             }
         }
 
-        return -1;
+        if (prefixFallback >= 0) return prefixFallback;
+        return anySaplingFallback;
     }
 
     private static String extractWoodPrefix(String path) {

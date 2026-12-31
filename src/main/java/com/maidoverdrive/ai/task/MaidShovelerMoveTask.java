@@ -2,12 +2,14 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToBlockTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.github.tartaricacid.touhoulittlemaid.entity.passive.MaidPathFindingBFS;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -39,5 +41,18 @@ public class MaidShovelerMoveTask extends MaidMoveToBlockTask {
             return false;
         }
         return !VeinFinder.isAdjacentToLava(worldIn, pos);
+    }
+
+    @Override
+    protected boolean checkPathReach(EntityMaid maid, MaidPathFindingBFS pathFinding, BlockPos pos) {
+        if (super.checkPathReach(maid, pathFinding, pos)) {
+            return true;
+        }
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            if (pathFinding.canPathReach(pos.relative(dir))) {
+                return true;
+            }
+        }
+        return pathFinding.canPathReach(pos.above());
     }
 }

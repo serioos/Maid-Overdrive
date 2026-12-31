@@ -15,8 +15,12 @@ import java.util.function.Supplier;
 
 /**
  * Sent from the client Task Config GUI / Block Picker to update a maid's BlockFilterData on the server.
+ * Symmetric encode/decode limits guarantee large Select All lists never corrupt the packet buffer.
  */
 public class SyncBlockFilterPacket {
+    private static final int MAX_PROFILES = 32;
+    private static final int MAX_ENTRIES_PER_LIST = 4096;
+
     private final int maidEntityId;
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
@@ -34,8 +38,11 @@ public class SyncBlockFilterPacket {
 
     public static void encode(SyncBlockFilterPacket msg, FriendlyByteBuf buf) {
         buf.writeInt(msg.maidEntityId);
-        buf.writeVarInt(msg.profiles.size());
+        int mapCount = Math.min(msg.profiles.size(), MAX_PROFILES);
+        buf.writeVarInt(mapCount);
+        int written = 0;
         for (Map.Entry<String, TaskFilterProfile> e : msg.profiles.entrySet()) {
+            if (written++ >= mapCount) break;
             buf.writeUtf(e.getKey(), 128);
             TaskFilterProfile p = e.getValue();
             buf.writeBoolean(p.isWhitelist());
@@ -48,16 +55,18 @@ public class SyncBlockFilterPacket {
     }
 
     private static void writeStringList(FriendlyByteBuf buf, List<String> list) {
-        buf.writeVarInt(list.size());
-        for (String s : list) {
-            buf.writeUtf(s, 128);
+        int count = Math.min(list.size(), MAX_ENTRIES_PER_LIST);
+        buf.writeVarInt(count);
+        for (int i = 0; i < count; i++) {
+            buf.writeUtf(list.get(i), 128);
         }
     }
 
     private static List<String> readStringList(FriendlyByteBuf buf) {
-        int size = Math.min(buf.readVarInt(), 512);
-        List<String> list = new ArrayList<>(size);
-        for (int i = 0; i < size; i++) {
+        int size = buf.readVarInt();
+        int safeSize = Math.max(0, Math.min(size, MAX_ENTRIES_PER_LIST));
+        List<String> list = new ArrayList<>(safeSize);
+        for (int i = 0; i < safeSize; i++) {
             list.add(buf.readUtf(128));
         }
         return list;
@@ -65,7 +74,7 @@ public class SyncBlockFilterPacket {
 
     public static SyncBlockFilterPacket decode(FriendlyByteBuf buf) {
         int id = buf.readInt();
-        int mapSize = Math.min(buf.readVarInt(), 32);
+        int mapSize = Math.max(0, Math.min(buf.readVarInt(), MAX_PROFILES));
         Map<String, TaskFilterProfile> profiles = new LinkedHashMap<>(mapSize);
         for (int i = 0; i < mapSize; i++) {
             String key = buf.readUtf(128);
