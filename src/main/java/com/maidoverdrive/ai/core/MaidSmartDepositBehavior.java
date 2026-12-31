@@ -8,6 +8,7 @@ import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.task.TaskLumberjack;
 import com.maidoverdrive.task.TaskMiner;
 import com.maidoverdrive.task.TaskShoveler;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -21,9 +22,9 @@ import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import java.util.Optional;
 
 /**
- * When a gathering maid's inventory is full or exceeds the configured fullness threshold,
- * pauses gathering, walks to her linked (or nearest) chest, and deposits gathered resources
- * automatically before resuming work.
+ * When a gathering maid's inventory is full or exceeds the configured fullness threshold
+ * (and her per-maid Auto-Deposit toggle is enabled), pauses gathering, walks to her linked
+ * (or nearest) chest, and deposits gathered resources automatically before resuming work.
  */
 public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     private BlockPos targetChest = null;
@@ -39,6 +40,9 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         if (!MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get()) {
+            return false;
+        }
+        if (!BlockFilterHelper.getFilterData(maid).isAutoDeposit()) {
             return false;
         }
         IMaidTask task = maid.getTask();
@@ -87,6 +91,7 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
         return targetChest != null
+                && BlockFilterHelper.getFilterData(maid).isAutoDeposit()
                 && MaidChestHelper.hasDepositableItems(maid)
                 && (!MaidChestHelper.hasEmptySlot(maid)
                         || MaidChestHelper.getInventoryFullness(maid) >= MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get() * 0.5);

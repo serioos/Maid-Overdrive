@@ -26,7 +26,8 @@ import java.util.Optional;
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
  * Keeps block lists completely separate per task and between Whitelist/Blacklist modes,
- * with a dedicated Replant Saplings toggle on Lumberjack and mode-aware Presets.
+ * with a per-maid Chest Auto-Deposit toggle, mode-aware Presets, and a dedicated
+ * Replant Saplings toggle on Lumberjack.
  */
 public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigContainer> {
     private static final int ROWS_PER_PAGE = 4;
@@ -84,79 +85,93 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         int startX = this.leftPos + 86;
         int startY = this.topPos + 28;
 
-        // Row 1: Whitelist/Blacklist + Vein/Tree toggle
-        this.addRenderableWidget(Button.builder(
-                Component.translatable(profile.isWhitelist()
-                        ? "gui.maidoverdrive.filter.mode.whitelist"
-                        : "gui.maidoverdrive.filter.mode.blacklist"),
-                btn -> {
-                    TaskFilterProfile p = currentProfile();
-                    applyClientData(localData.withProfile(taskId(), p.withWhitelist(!p.isWhitelist())));
-                    page = 0;
-                    syncAndRebuild();
-                }).bounds(startX, startY, 80, 16).build());
-
-        this.addRenderableWidget(Button.builder(
-                Component.translatable(profile.isVeinMode()
-                        ? "gui.maidoverdrive.filter.vein.on"
-                        : "gui.maidoverdrive.filter.vein.off"),
-                btn -> {
-                    TaskFilterProfile p = currentProfile();
-                    applyClientData(localData.withProfile(taskId(), p.withVeinMode(!p.isVeinMode())));
-                    syncAndRebuild();
-                }).bounds(startX + 83, startY, 78, 16).build());
-
-        // Row 2: Dedicated Replant Saplings toggle (Lumberjack) + Preset + Clear
-        Tooltip presetTooltip = Tooltip.create(getPresetTooltip(profile.isWhitelist()));
+        // Row 1: Whitelist/Blacklist + Vein/Tree (+ Plant toggle on Lumberjack)
         if (isLumberjack) {
             this.addRenderableWidget(Button.builder(
+                    Component.translatable(profile.isWhitelist()
+                            ? "gui.maidoverdrive.filter.mode.whitelist.short"
+                            : "gui.maidoverdrive.filter.mode.blacklist.short"),
+                    btn -> {
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withWhitelist(!p.isWhitelist())));
+                        page = 0;
+                        syncAndRebuild();
+                    }).bounds(startX, startY, 50, 16).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable(profile.isVeinMode()
+                            ? "gui.maidoverdrive.filter.tree.on"
+                            : "gui.maidoverdrive.filter.tree.off"),
+                    btn -> {
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withVeinMode(!p.isVeinMode())));
+                        syncAndRebuild();
+                    }).bounds(startX + 52, startY, 52, 16).build());
+
+            this.addRenderableWidget(Button.builder(
                     Component.translatable(profile.isAutoReplant()
-                            ? "gui.maidoverdrive.filter.replant.on"
-                            : "gui.maidoverdrive.filter.replant.off"),
+                            ? "gui.maidoverdrive.filter.replant.short.on"
+                            : "gui.maidoverdrive.filter.replant.short.off"),
                     btn -> {
                         TaskFilterProfile p = currentProfile();
                         applyClientData(localData.withProfile(taskId(), p.withAutoReplant(!p.isAutoReplant())));
                         syncAndRebuild();
                     })
                     .tooltip(Tooltip.create(Component.translatable("gui.maidoverdrive.filter.replant.tooltip")))
-                    .bounds(startX, startY + 18, 68, 16).build());
-
-            this.addRenderableWidget(Button.builder(
-                    Component.translatable("gui.maidoverdrive.filter.preset"),
-                    btn -> {
-                        applyTaskPreset();
-                        syncAndRebuild();
-                    })
-                    .tooltip(presetTooltip)
-                    .bounds(startX + 70, startY + 18, 45, 16).build());
-
-            this.addRenderableWidget(Button.builder(
-                    Component.translatable("gui.maidoverdrive.filter.clear"),
-                    btn -> {
-                        TaskFilterProfile p = currentProfile();
-                        applyClientData(localData.withProfile(taskId(), p.withActiveEntries(List.of())));
-                        page = 0;
-                        syncAndRebuild();
-                    }).bounds(startX + 117, startY + 18, 44, 16).build());
+                    .bounds(startX + 106, startY, 55, 16).build());
         } else {
             this.addRenderableWidget(Button.builder(
-                    Component.translatable("gui.maidoverdrive.filter.preset"),
-                    btn -> {
-                        applyTaskPreset();
-                        syncAndRebuild();
-                    })
-                    .tooltip(presetTooltip)
-                    .bounds(startX, startY + 18, 80, 16).build());
-
-            this.addRenderableWidget(Button.builder(
-                    Component.translatable("gui.maidoverdrive.filter.clear"),
+                    Component.translatable(profile.isWhitelist()
+                            ? "gui.maidoverdrive.filter.mode.whitelist"
+                            : "gui.maidoverdrive.filter.mode.blacklist"),
                     btn -> {
                         TaskFilterProfile p = currentProfile();
-                        applyClientData(localData.withProfile(taskId(), p.withActiveEntries(List.of())));
+                        applyClientData(localData.withProfile(taskId(), p.withWhitelist(!p.isWhitelist())));
                         page = 0;
                         syncAndRebuild();
-                    }).bounds(startX + 83, startY + 18, 78, 16).build());
+                    }).bounds(startX, startY, 80, 16).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable(profile.isVeinMode()
+                            ? "gui.maidoverdrive.filter.vein.on"
+                            : "gui.maidoverdrive.filter.vein.off"),
+                    btn -> {
+                        TaskFilterProfile p = currentProfile();
+                        applyClientData(localData.withProfile(taskId(), p.withVeinMode(!p.isVeinMode())));
+                        syncAndRebuild();
+                    }).bounds(startX + 83, startY, 78, 16).build());
         }
+
+        // Row 2: Auto-Deposit toggle + Preset + Clear (shared across all gathering tasks)
+        Tooltip presetTooltip = Tooltip.create(getPresetTooltip(profile.isWhitelist()));
+        this.addRenderableWidget(Button.builder(
+                Component.translatable(localData.isAutoDeposit()
+                        ? "gui.maidoverdrive.filter.deposit.on"
+                        : "gui.maidoverdrive.filter.deposit.off"),
+                btn -> {
+                    applyClientData(localData.withAutoDeposit(!localData.isAutoDeposit()));
+                    syncAndRebuild();
+                })
+                .tooltip(Tooltip.create(Component.translatable("gui.maidoverdrive.filter.deposit.tooltip")))
+                .bounds(startX, startY + 18, 70, 16).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.maidoverdrive.filter.preset"),
+                btn -> {
+                    applyTaskPreset();
+                    syncAndRebuild();
+                })
+                .tooltip(presetTooltip)
+                .bounds(startX + 72, startY + 18, 44, 16).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("gui.maidoverdrive.filter.clear"),
+                btn -> {
+                    TaskFilterProfile p = currentProfile();
+                    applyClientData(localData.withProfile(taskId(), p.withActiveEntries(List.of())));
+                    page = 0;
+                    syncAndRebuild();
+                }).bounds(startX + 118, startY + 18, 43, 16).build());
 
         // Row 3: Manual Input EditBox + Add button + Visual Pick button
         this.inputBox = new EditBox(this.font, startX, startY + 38, 92, 16, Component.literal("Block ID or #tag"));
@@ -248,11 +263,19 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         }
 
         int chestY = listY + ROWS_PER_PAGE * 14 + 6;
-        Component chestText = localData.getLinkedChest()
-                .map(pos -> Component.translatable("gui.maidoverdrive.filter.chest", pos.getX(), pos.getY(), pos.getZ()))
-                .orElseGet(() -> Component.translatable("gui.maidoverdrive.filter.chest.none"));
+        Component chestText;
+        int chestColor;
+        if (!localData.isAutoDeposit()) {
+            chestText = Component.translatable("gui.maidoverdrive.filter.chest.disabled");
+            chestColor = 0x884444;
+        } else {
+            chestText = localData.getLinkedChest()
+                    .map(pos -> Component.translatable("gui.maidoverdrive.filter.chest", pos.getX(), pos.getY(), pos.getZ()))
+                    .orElseGet(() -> Component.translatable("gui.maidoverdrive.filter.chest.none"));
+            chestColor = 0x225588;
+        }
         int textX = entries.size() > ROWS_PER_PAGE ? startX + 44 : startX + 2;
-        graphics.drawString(this.font, chestText, textX, chestY, 0x225588, false);
+        graphics.drawString(this.font, chestText, textX, chestY, chestColor, false);
     }
 
     @Override

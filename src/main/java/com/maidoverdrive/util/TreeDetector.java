@@ -193,7 +193,7 @@ public final class TreeDetector {
         return false;
     }
 
-    private static boolean isPlayerStructureBlock(BlockState state) {
+    public static boolean isPlayerStructureBlock(BlockState state) {
         return state.is(BlockTags.PLANKS)
                 || state.is(BlockTags.WOODEN_SLABS)
                 || state.is(BlockTags.WOODEN_STAIRS)
@@ -231,6 +231,32 @@ public final class TreeDetector {
     }
 
     /**
+     * Finds any sapling / propagule / fungus slot in the maid's inventory.
+     */
+    public static int findAnySaplingSlot(IItemHandler inv) {
+        for (int i = 0; i < inv.getSlots(); i++) {
+            ItemStack stack = inv.getStackInSlot(i);
+            if (isSaplingStack(stack)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    public static boolean isSaplingStack(ItemStack stack) {
+        if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) {
+            return false;
+        }
+        if (stack.is(ItemTags.SAPLINGS)) {
+            return true;
+        }
+        ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        if (itemKey == null) return false;
+        String itemPath = itemKey.getPath();
+        return itemPath.contains("sapling") || itemPath.contains("propagule") || itemPath.contains("fungus");
+    }
+
+    /**
      * Finds the best matching sapling slot in the maid's inventory (exact species first,
      * then same-prefix modded sapling, then any sapling the player gave her).
      */
@@ -255,16 +281,10 @@ public final class TreeDetector {
 
         for (int i = 0; i < inv.getSlots(); i++) {
             ItemStack stack = inv.getStackInSlot(i);
-            if (stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) continue;
+            if (!isSaplingStack(stack)) continue;
             ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(stack.getItem());
             if (itemKey == null) continue;
             String itemPath = itemKey.getPath();
-
-            boolean isSaplingItem = stack.is(ItemTags.SAPLINGS)
-                    || itemPath.contains("sapling")
-                    || itemPath.contains("propagule")
-                    || itemPath.contains("fungus");
-            if (!isSaplingItem) continue;
 
             if (!prefix.isEmpty() && itemKey.getNamespace().equals(ns) && itemPath.contains(prefix)) {
                 return i;

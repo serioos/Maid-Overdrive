@@ -24,16 +24,18 @@ public class SyncBlockFilterPacket {
     private final int maidEntityId;
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
+    private final boolean autoDeposit;
 
     public SyncBlockFilterPacket(int maidEntityId, BlockFilterData data) {
-        this(maidEntityId, data.getProfiles(), data.getLinkedChest());
+        this(maidEntityId, data.getProfiles(), data.getLinkedChest(), data.isAutoDeposit());
     }
 
     public SyncBlockFilterPacket(int maidEntityId, Map<String, TaskFilterProfile> profiles,
-                                 Optional<BlockPos> linkedChest) {
+                                 Optional<BlockPos> linkedChest, boolean autoDeposit) {
         this.maidEntityId = maidEntityId;
         this.profiles = profiles;
         this.linkedChest = linkedChest;
+        this.autoDeposit = autoDeposit;
     }
 
     public static void encode(SyncBlockFilterPacket msg, FriendlyByteBuf buf) {
@@ -52,6 +54,7 @@ public class SyncBlockFilterPacket {
             writeStringList(buf, p.getBlacklistEntries());
         }
         buf.writeOptional(msg.linkedChest, FriendlyByteBuf::writeBlockPos);
+        buf.writeBoolean(msg.autoDeposit);
     }
 
     private static void writeStringList(FriendlyByteBuf buf, List<String> list) {
@@ -86,7 +89,8 @@ public class SyncBlockFilterPacket {
             profiles.put(key, new TaskFilterProfile(wl, vein, replant, wlEntries, blEntries));
         }
         Optional<BlockPos> chest = buf.readOptional(FriendlyByteBuf::readBlockPos);
-        return new SyncBlockFilterPacket(id, profiles, chest);
+        boolean autoDeposit = buf.readBoolean();
+        return new SyncBlockFilterPacket(id, profiles, chest, autoDeposit);
     }
 
     public static void handle(SyncBlockFilterPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -98,7 +102,7 @@ public class SyncBlockFilterPacket {
             }
             Entity entity = sender.level().getEntity(msg.maidEntityId);
             if (entity instanceof EntityMaid maid && maid.isOwnedBy(sender)) {
-                BlockFilterData updated = new BlockFilterData(msg.profiles, msg.linkedChest);
+                BlockFilterData updated = new BlockFilterData(msg.profiles, msg.linkedChest, msg.autoDeposit);
                 maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, updated);
             }
         });

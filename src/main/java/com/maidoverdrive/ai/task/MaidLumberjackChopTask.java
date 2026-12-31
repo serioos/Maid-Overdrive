@@ -28,7 +28,8 @@ import java.util.List;
 /**
  * Fells a verified natural vanilla or modded tree top-down (pausing when inventory is full)
  * and reliably replants matching saplings (including 2x2 trunks like Dark Oak / Mega Spruce / Mega Jungle)
- * at the tree base via direct canSurvive + setBlock.
+ * at the tree base via direct canSurvive + setBlock. Any felled base spot that couldn't be replanted
+ * immediately is handed off to MaidLumberjackPlantTask.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -121,6 +122,9 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                             if (planted >= MAX_SAPLINGS_PER_TREE) {
                                 break;
                             }
+                        } else {
+                            // Remember this spot so MaidLumberjackPlantTask can plant it once she gets saplings
+                            MaidLumberjackPlantTask.rememberReplantSpot(maid, candidate);
                         }
                     }
                 }

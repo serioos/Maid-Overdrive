@@ -16,7 +16,8 @@ import java.util.*;
 /**
  * Per-maid persistent & synced configuration for Maid Overdrive tasks.
  * Stores an independent TaskFilterProfile per task UID, with separate
- * whitelist and blacklist entry lists so switching tasks or modes never leaks selections.
+ * whitelist and blacklist entry lists so switching tasks or modes never leaks selections,
+ * plus per-maid chest linking and auto-deposit toggle.
  */
 public class BlockFilterData {
 
@@ -185,19 +186,26 @@ public class BlockFilterData {
             Codec.unboundedMap(Codec.STRING, TaskFilterProfile.CODEC)
                     .optionalFieldOf("profiles", Map.of())
                     .forGetter(BlockFilterData::getProfiles),
-            BlockPos.CODEC.optionalFieldOf("linked_chest").forGetter(BlockFilterData::getLinkedChest)
+            BlockPos.CODEC.optionalFieldOf("linked_chest").forGetter(BlockFilterData::getLinkedChest),
+            Codec.BOOL.optionalFieldOf("auto_deposit", true).forGetter(BlockFilterData::isAutoDeposit)
     ).apply(instance, BlockFilterData::new));
 
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
+    private final boolean autoDeposit;
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest) {
+        this(profiles, linkedChest, true);
+    }
+
+    public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest, boolean autoDeposit) {
         this.profiles = new LinkedHashMap<>(profiles);
         this.linkedChest = linkedChest;
+        this.autoDeposit = autoDeposit;
     }
 
     public static BlockFilterData createDefault() {
-        return new BlockFilterData(Map.of(), Optional.empty());
+        return new BlockFilterData(Map.of(), Optional.empty(), true);
     }
 
     public Map<String, TaskFilterProfile> getProfiles() {
@@ -211,7 +219,7 @@ public class BlockFilterData {
     public BlockFilterData withProfile(String taskId, TaskFilterProfile profile) {
         Map<String, TaskFilterProfile> next = new LinkedHashMap<>(this.profiles);
         next.put(taskId, profile);
-        return new BlockFilterData(next, this.linkedChest);
+        return new BlockFilterData(next, this.linkedChest, this.autoDeposit);
     }
 
     public Optional<BlockPos> getLinkedChest() {
@@ -219,6 +227,14 @@ public class BlockFilterData {
     }
 
     public BlockFilterData withLinkedChest(Optional<BlockPos> newChest) {
-        return new BlockFilterData(this.profiles, newChest);
+        return new BlockFilterData(this.profiles, newChest, this.autoDeposit);
+    }
+
+    public boolean isAutoDeposit() {
+        return autoDeposit;
+    }
+
+    public BlockFilterData withAutoDeposit(boolean newAutoDeposit) {
+        return new BlockFilterData(this.profiles, this.linkedChest, newAutoDeposit);
     }
 }

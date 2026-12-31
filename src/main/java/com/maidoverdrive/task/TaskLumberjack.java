@@ -6,6 +6,7 @@ import com.github.tartaricacid.touhoulittlemaid.util.SoundUtil;
 import com.maidoverdrive.MaidOverdriveMod;
 import com.maidoverdrive.ai.task.MaidLumberjackChopTask;
 import com.maidoverdrive.ai.task.MaidLumberjackMoveTask;
+import com.maidoverdrive.ai.task.MaidLumberjackPlantTask;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.resources.ResourceLocation;
@@ -42,7 +43,8 @@ public class TaskLumberjack extends AbstractFilterableTask {
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
         return Lists.newArrayList(
                 Pair.of(5, new MaidLumberjackMoveTask(0.65f)),
-                Pair.of(6, new MaidLumberjackChopTask())
+                Pair.of(6, new MaidLumberjackChopTask()),
+                Pair.of(7, new MaidLumberjackPlantTask())
         );
     }
 
