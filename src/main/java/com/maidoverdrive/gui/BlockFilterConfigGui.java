@@ -26,7 +26,7 @@ import java.util.Optional;
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
  * Keeps block lists completely separate per task and between Whitelist/Blacklist modes,
- * with a dedicated Replant Saplings toggle on Lumberjack.
+ * with a dedicated Replant Saplings toggle on Lumberjack and mode-aware Presets.
  */
 public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigContainer> {
     private static final int ROWS_PER_PAGE = 4;
@@ -53,6 +53,25 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         if (OverdriveTaskDataKeys.BLOCK_FILTER != null) {
             this.maid.setData(OverdriveTaskDataKeys.BLOCK_FILTER, updated);
         }
+    }
+
+    private Component getPresetTooltip(boolean isWhitelist) {
+        if (this.maid.getTask() instanceof TaskMiner) {
+            return Component.translatable(isWhitelist
+                    ? "gui.maidoverdrive.filter.preset.tooltip.miner.whitelist"
+                    : "gui.maidoverdrive.filter.preset.tooltip.miner.blacklist");
+        }
+        if (this.maid.getTask() instanceof TaskLumberjack) {
+            return Component.translatable(isWhitelist
+                    ? "gui.maidoverdrive.filter.preset.tooltip.lumberjack.whitelist"
+                    : "gui.maidoverdrive.filter.preset.tooltip.lumberjack.blacklist");
+        }
+        if (this.maid.getTask() instanceof TaskShoveler) {
+            return Component.translatable(isWhitelist
+                    ? "gui.maidoverdrive.filter.preset.tooltip.shoveler.whitelist"
+                    : "gui.maidoverdrive.filter.preset.tooltip.shoveler.blacklist");
+        }
+        return Component.translatable("gui.maidoverdrive.filter.preset");
     }
 
     @Override
@@ -88,6 +107,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                 }).bounds(startX + 83, startY, 78, 16).build());
 
         // Row 2: Dedicated Replant Saplings toggle (Lumberjack) + Preset + Clear
+        Tooltip presetTooltip = Tooltip.create(getPresetTooltip(profile.isWhitelist()));
         if (isLumberjack) {
             this.addRenderableWidget(Button.builder(
                     Component.translatable(profile.isAutoReplant()
@@ -106,7 +126,9 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                     btn -> {
                         applyTaskPreset();
                         syncAndRebuild();
-                    }).bounds(startX + 70, startY + 18, 45, 16).build());
+                    })
+                    .tooltip(presetTooltip)
+                    .bounds(startX + 70, startY + 18, 45, 16).build());
 
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear"),
@@ -122,7 +144,9 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                     btn -> {
                         applyTaskPreset();
                         syncAndRebuild();
-                    }).bounds(startX, startY + 18, 80, 16).build());
+                    })
+                    .tooltip(presetTooltip)
+                    .bounds(startX, startY + 18, 80, 16).build());
 
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear"),
@@ -266,17 +290,9 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
     }
 
     private void applyTaskPreset() {
-        List<String> preset;
-        if (this.maid.getTask() instanceof TaskLumberjack) {
-            preset = BlockFilterHelper.PRESET_LUMBERJACK;
-        } else if (this.maid.getTask() instanceof TaskMiner) {
-            preset = BlockFilterHelper.PRESET_MINER_VALUABLE;
-        } else if (this.maid.getTask() instanceof TaskShoveler) {
-            preset = BlockFilterHelper.PRESET_SHOVELER;
-        } else {
-            preset = BlockFilterHelper.PRESET_MINER_ORES;
-        }
-        applyClientData(localData.withProfile(taskId(), currentProfile().withActiveEntries(preset)));
+        TaskFilterProfile profile = currentProfile();
+        List<String> preset = BlockFilterHelper.getPresetForTask(this.maid.getTask(), profile.isWhitelist());
+        applyClientData(localData.withProfile(taskId(), profile.withActiveEntries(preset)));
         page = 0;
     }
 

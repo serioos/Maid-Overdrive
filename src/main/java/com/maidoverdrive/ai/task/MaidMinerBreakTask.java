@@ -19,8 +19,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.util.List;
 
 /**
- * Vein-mines filtered ores/blocks safely (avoiding lava, respecting Fortune/Silk Touch,
- * harvest tiers, & durability).
+ * Vein-mines filtered ores/blocks safely (avoiding lava, never mining directly beneath
+ * the maid's feet, respecting Fortune/Silk Touch, harvest tiers, & durability).
  */
 public class MaidMinerBreakTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -64,7 +64,8 @@ public class MaidMinerBreakTask extends Behavior<EntityMaid> {
                             brokeAny = true;
                         }
                     }
-                } else if (!VeinFinder.isAdjacentToLava(level, origin)) {
+                } else if (!origin.equals(maid.blockPosition().below())
+                        && !VeinFinder.isAdjacentToLava(level, origin)) {
                     brokeAny = MaidToolHelper.breakBlockWithTool(level, maid, origin);
                 }
             }

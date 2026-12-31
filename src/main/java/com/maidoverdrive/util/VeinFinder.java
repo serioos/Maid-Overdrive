@@ -23,23 +23,16 @@ public final class VeinFinder {
 
     /**
      * Collects up to maxBlocks connected blocks matching the same block type,
-     * skipping any block directly bordering lava and never mining out an unsafe block
+     * skipping any block directly bordering lava and never mining out the block
      * directly beneath the maid's feet.
      */
     public static List<BlockPos> findVein(ServerLevel level, BlockPos origin, @Nullable BlockPos maidPos,
                                           int maxBlocks, boolean avoidLava) {
         BlockPos start = origin.immutable();
         Block targetBlock = level.getBlockState(start).getBlock();
-        BlockPos unsafeUnderMaid = null;
-        if (maidPos != null) {
-            BlockPos under = maidPos.below();
-            BlockPos twoBelow = under.below();
-            if (level.getBlockState(twoBelow).isAir() || !level.getFluidState(twoBelow).isEmpty()) {
-                unsafeUnderMaid = under;
-            }
-        }
+        BlockPos underMaid = maidPos != null ? maidPos.below() : null;
 
-        if ((unsafeUnderMaid != null && start.equals(unsafeUnderMaid))
+        if ((underMaid != null && start.equals(underMaid))
                 || (avoidLava && isAdjacentToLava(level, start))) {
             return Collections.emptyList();
         }
@@ -66,7 +59,7 @@ public final class VeinFinder {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
                         cursor.set(cx + dx, cy + dy, cz + dz);
                         if (visited.contains(cursor)) continue;
-                        if (unsafeUnderMaid != null && cursor.equals(unsafeUnderMaid)) continue;
+                        if (underMaid != null && cursor.equals(underMaid)) continue;
 
                         BlockState state = level.getBlockState(cursor);
                         if (state.getBlock() == targetBlock) {

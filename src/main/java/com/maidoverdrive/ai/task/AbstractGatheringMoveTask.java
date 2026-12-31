@@ -23,8 +23,8 @@ import org.jetbrains.annotations.Nullable;
  *
  * Ensures maids only target blocks that are:
  * 1. Exposed (not completely buried inside solid blocks).
- * 2. Reachable from a real walkable floor tile within comfortable eye-height reach
- *    (at most 2 blocks above feet, 1 block below feet).
+ * 2. Reachable from a real walkable floor tile within comfortable reach
+ *    (up to 3 blocks above feet and 1 block below feet, never standing directly on top of the target).
  * 3. Actually in unobstructed line of sight from that stand position via ClipContext raycast.
  */
 public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
@@ -124,7 +124,10 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     }
 
     private BlockPos getSearchOrigin(EntityMaid maid) {
-        if (this.lastWorkPos != null && maid.isWithinRestriction(this.lastWorkPos)) {
+        if (this.lastWorkPos != null
+                && maid.isWithinRestriction(this.lastWorkPos)
+                && isWithinOwnerFollowRange(maid, this.lastWorkPos)
+                && this.lastWorkPos.closerThan(maid.blockPosition(), Math.max(16.0D, maid.searchRadius()))) {
             return this.lastWorkPos;
         }
         if (maid.hasRestriction()) {
@@ -172,7 +175,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
             return true;
         }
 
-        // 2. Ray to any exposed face facing toward the maid (handles edges/ledges cleanly)
+        // 2. Ray to any exposed face facing toward the maid (handles edges/ledges/ceilings cleanly)
         for (Direction dir : Direction.values()) {
             double dot = (eyeX - center.x) * dir.getStepX()
                     + (eyeY - center.y) * dir.getStepY()
@@ -199,7 +202,15 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     private boolean canHitTarget(ServerLevel level, EntityMaid maid, Vec3 from, Vec3 to, BlockPos targetPos) {
         BlockHitResult hit = level.clip(new ClipContext(
                 from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, maid));
-        return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(targetPos);
+        if (hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(targetPos)) {
+            return true;
+        }
+        // Handle targets with empty collision shapes (e.g. 1-layer snow)
+        if (hit.getType() == HitResult.Type.MISS
+                && level.getBlockState(targetPos).getCollisionShape(level, targetPos).isEmpty()) {
+            return true;
+        }
+        return false;
     }
 
     private boolean isValidStandTile(ServerLevel level, int x, int y, int z, BlockPos.MutableBlockPos scratch) {
@@ -218,8 +229,9 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
 
     /**
      * Finds the closest real walkable stand position from which the maid can comfortably reach
-     * AND directly see targetPos. Restricts vertical offset to dy in {0, -1, -2, +1} so maids
-     * never attempt to mine blocks high up in ceilings they cannot reach.
+     * AND directly see targetPos. Allows vertical offset dy in {0, -1, +1, -2, -3} so maids can
+     * reach blocks 1 below feet, at feet/eye level, right above their head (2 above feet), and
+     * up to 3 blocks above where they are standing.
      */
     @Nullable
     protected BlockPos findReachableStandPos(ServerLevel level, EntityMaid maid,
@@ -230,13 +242,14 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
         double maxStandReach = Math.max(2.5D, this.reachDistance - 1.0D);
         double maxReachSq = maxStandReach * maxStandReach;
         double eyeHeight = maid.getEyeHeight();
+        BlockPos maidPos = maid.blockPosition();
         int tx = targetPos.getX();
         int ty = targetPos.getY();
         int tz = targetPos.getZ();
 
-        // Only allow blocks at feet-1 (dy=+1), feet (dy=0), eye (dy=-1), or head+1 (dy=-2).
-        // Blocks 3+ blocks above the floor are skipped until stairs/ground bring the maid closer.
-        int[] dyOrder = {0, -1, 1, -2};
+        // Allow blocks at feet (dy=0), eye/head (dy=-1), 1 below feet (dy=+1),
+        // 2 above feet / right above head (dy=-2), and 3 above feet (dy=-3).
+        int[] dyOrder = {0, -1, 1, -2, -3};
         BlockPos best = null;
         double bestDistSq = Double.MAX_VALUE;
 
@@ -253,25 +266,32 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                     if (dx == 0 && dy == 0 && dz == 0) {
                         continue;
                     }
+                    // Never choose to stand directly on top of the block we are about to mine/dig
+                    if (dx == 0 && dy == 1 && dz == 0) {
+                        continue;
+                    }
                     double reachSq = dxSq + dyEyeSq + (double) dz * (double) dz;
                     if (reachSq > maxReachSq) {
                         continue;
                     }
                     int sx = tx + dx;
                     int sz = tz + dz;
-                    if (!isValidStandTile(level, sx, sy, sz, scratch)) {
-                        continue;
+                    boolean isCurrentPos = (sx == maidPos.getX() && sy == maidPos.getY() && sz == maidPos.getZ());
+                    if (!isCurrentPos) {
+                        if (!isValidStandTile(level, sx, sy, sz, scratch)) {
+                            continue;
+                        }
+                        scratch.set(sx, sy, sz);
+                        if (!pathFinding.canPathReach(scratch)) {
+                            continue;
+                        }
                     }
-                    scratch.set(sx, sy, sz);
-                    if (!pathFinding.canPathReach(scratch)) {
-                        continue;
-                    }
-                    BlockPos candidateWalkPos = scratch.immutable();
+                    BlockPos candidateWalkPos = new BlockPos(sx, sy, sz);
                     if (!hasLineOfSight(level, maid, candidateWalkPos, targetPos, scratch)) {
                         continue;
                     }
 
-                    double maidDistSq = candidateWalkPos.distSqr(maid.blockPosition());
+                    double maidDistSq = candidateWalkPos.distSqr(maidPos);
                     if (maidDistSq < bestDistSq) {
                         bestDistSq = maidDistSq;
                         best = candidateWalkPos;
@@ -280,9 +300,6 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                         }
                     }
                 }
-            }
-            if (best != null) {
-                return best;
             }
         }
         return best;

@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * Excavates filtered soft blocks (sand, dirt, gravel, clay, soul sand, etc.)
- * safely top-down without digging under the maid's own feet.
+ * safely top-down without digging under the maid's own feet or adjacent to lava.
  */
 public class MaidShovelerDigTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -64,7 +64,8 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
                             brokeAny = true;
                         }
                     }
-                } else if (!origin.equals(maid.blockPosition().below())) {
+                } else if (!origin.equals(maid.blockPosition().below())
+                        && !VeinFinder.isAdjacentToLava(level, origin)) {
                     brokeAny = MaidToolHelper.breakBlockWithTool(level, maid, origin);
                 }
             }

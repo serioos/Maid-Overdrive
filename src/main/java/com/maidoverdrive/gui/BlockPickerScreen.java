@@ -49,6 +49,7 @@ public class BlockPickerScreen extends Screen {
 
     private final Screen parent;
     private final String taskId;
+    private final boolean isWhitelistMode;
     private final Consumer<BlockFilterData> onUpdate;
 
     private BlockFilterData currentData;
@@ -77,12 +78,25 @@ public class BlockPickerScreen extends Screen {
         this.taskId = BlockFilterHelper.getTaskId(maid);
         this.currentData = initialData;
         this.onUpdate = onUpdate;
-        this.selectedIds = new LinkedHashSet<>(initialData.getProfile(this.taskId).getActiveEntries());
-        this.allEligible = collectEligibleBlocks(maid.getTask());
+        TaskFilterProfile profile = initialData.getProfile(this.taskId);
+        this.isWhitelistMode = profile.isWhitelist();
+        this.selectedIds = new LinkedHashSet<>(profile.getActiveEntries());
+        this.allEligible = collectEligibleBlocks(maid.getTask(), this.isWhitelistMode);
     }
 
-    private static List<BlockOption> collectEligibleBlocks(IMaidTask task) {
+    private static List<BlockOption> collectEligibleBlocks(IMaidTask task, boolean isWhitelist) {
         List<BlockOption> options = new ArrayList<>();
+        Set<String> blacklistPriority = null;
+        if (!isWhitelist) {
+            if (task instanceof TaskMiner) {
+                blacklistPriority = new HashSet<>(BlockFilterHelper.PRESET_MINER_BLACKLIST);
+            } else if (task instanceof TaskShoveler) {
+                blacklistPriority = new HashSet<>(BlockFilterHelper.PRESET_SHOVELER_BLACKLIST);
+            } else if (task instanceof TaskLumberjack) {
+                blacklistPriority = new HashSet<>(BlockFilterHelper.PRESET_LUMBERJACK_BLACKLIST);
+            }
+        }
+
         for (Map.Entry<ResourceKey<Block>, Block> entry : ForgeRegistries.BLOCKS.getEntries()) {
             Block block = entry.getValue();
             Item item = block.asItem();
@@ -94,31 +108,37 @@ public class BlockPickerScreen extends Screen {
                 continue;
             }
 
+            ResourceLocation rl = entry.getKey().location();
+            String idStr = rl.toString();
             boolean eligible = false;
             boolean priority = false;
 
             if (task instanceof TaskLumberjack) {
                 eligible = BlockFilterHelper.isLogLikeBlock(state);
-                priority = state.is(BlockTags.LOGS);
+                priority = isWhitelist
+                        ? (state.is(BlockTags.LOGS) && !rl.getPath().startsWith("stripped_") && !rl.getPath().endsWith("_wood"))
+                        : (blacklistPriority != null && blacklistPriority.contains(idStr));
             } else if (task instanceof TaskMiner) {
                 boolean isOre = BlockFilterHelper.isOreLikeBlock(state);
                 eligible = isOre || state.is(BlockTags.MINEABLE_WITH_PICKAXE);
-                priority = isOre;
+                priority = isWhitelist
+                        ? isOre
+                        : (blacklistPriority != null && blacklistPriority.contains(idStr));
             } else if (task instanceof TaskShoveler) {
                 eligible = state.is(BlockTags.MINEABLE_WITH_SHOVEL);
-                priority = state.is(BlockTags.SAND)
-                        || state.is(Tags.Blocks.GRAVEL)
-                        || state.is(BlockTags.DIRT)
-                        || block == Blocks.CLAY
-                        || block == Blocks.SOUL_SAND
-                        || block == Blocks.SOUL_SOIL;
+                priority = isWhitelist
+                        ? (state.is(BlockTags.SAND)
+                                || state.is(Tags.Blocks.GRAVEL)
+                                || state.is(BlockTags.DIRT)
+                                || block == Blocks.CLAY
+                                || block == Blocks.SOUL_SAND
+                                || block == Blocks.SOUL_SOIL)
+                        : (blacklistPriority != null && blacklistPriority.contains(idStr));
             } else {
                 eligible = true;
             }
 
             if (eligible) {
-                ResourceLocation rl = entry.getKey().location();
-                String idStr = rl.toString();
                 ItemStack icon = new ItemStack(item);
                 String name = icon.getHoverName().getString();
                 String search = (name + " " + idStr).toLowerCase(Locale.ROOT);
@@ -266,7 +286,9 @@ public class BlockPickerScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, 0xEE1E2028);
         graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, 0xFF5A6275);
 
-        Component titleText = Component.translatable("gui.maidoverdrive.picker.title", selectedIds.size());
+        Component titleText = Component.translatable(
+                isWhitelistMode ? "gui.maidoverdrive.picker.title.whitelist" : "gui.maidoverdrive.picker.title.blacklist",
+                selectedIds.size());
         graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, 0xFFFFFFFF, true);
 
         int totalPages = Math.max(1, (filtered.size() + PER_PAGE - 1) / PER_PAGE);

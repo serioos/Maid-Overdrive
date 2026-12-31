@@ -26,10 +26,12 @@ import java.util.List;
 
 /**
  * Fells a verified natural vanilla or modded tree top-down and reliably replants
- * the matching sapling at the tree base via direct canSurvive + setBlock.
+ * matching saplings (including 2x2 trunks like Dark Oak / Mega Spruce / Mega Jungle)
+ * at the tree base via direct canSurvive + setBlock.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
+    private static final int MAX_SAPLINGS_PER_TREE = 4;
 
     public MaidLumberjackChopTask() {
         super(ImmutableMap.of(
@@ -77,14 +79,35 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                     }
                 }
 
-                // Auto-replant sapling at the lowest felled log position sitting on valid soil
+                // Auto-replant sapling(s) at the tree's base ground-level felled positions (supports 1x1 and 2x2 trees)
                 if (profile.isAutoReplant() && !felledPositions.isEmpty()) {
+                    int lowestGroundY = Integer.MAX_VALUE;
+                    List<BlockPos> groundCandidates = new ArrayList<>();
                     // felledPositions is sorted top-down, so iterate from bottom-up
                     for (int i = felledPositions.size() - 1; i >= 0; i--) {
                         BlockPos candidate = felledPositions.get(i);
-                        if (level.getBlockState(candidate).isAir()
-                                && TreeDetector.isValidTreeGround(level, candidate.below(), level.getBlockState(candidate.below()))) {
-                            if (tryReplantSapling(level, maid, candidate, logBlock)) {
+                        if (!level.getBlockState(candidate).isAir()) {
+                            continue;
+                        }
+                        // Avoid planting directly under an unchopped trunk in single-block mode
+                        if (BlockFilterHelper.isLogLikeBlock(level.getBlockState(candidate.above()))) {
+                            continue;
+                        }
+                        if (TreeDetector.isValidTreeGround(level, candidate.below(), level.getBlockState(candidate.below()))) {
+                            if (candidate.getY() < lowestGroundY) {
+                                lowestGroundY = candidate.getY();
+                            }
+                            groundCandidates.add(candidate);
+                        }
+                    }
+                    int planted = 0;
+                    for (BlockPos candidate : groundCandidates) {
+                        if (candidate.getY() > lowestGroundY + 1) {
+                            continue;
+                        }
+                        if (tryReplantSapling(level, maid, candidate, logBlock)) {
+                            planted++;
+                            if (planted >= MAX_SAPLINGS_PER_TREE) {
                                 break;
                             }
                         }

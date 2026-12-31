@@ -10,10 +10,7 @@ import com.maidoverdrive.task.TaskShoveler;
 import com.maidoverdrive.util.MaidToolHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.ai.behavior.Behavior;
-import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.PickaxeItem;
-import net.minecraft.world.item.ShovelItem;
 
 import java.util.function.Predicate;
 
