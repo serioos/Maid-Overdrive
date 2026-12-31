@@ -9,7 +9,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import java.util.Optional;
 
 public final class OverdriveNetwork {
-    private static final String PROTOCOL_VERSION = "2";
+    private static final String PROTOCOL_VERSION = "3";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(MaidOverdriveMod.MOD_ID, "main"),
@@ -35,6 +35,22 @@ public final class OverdriveNetwork {
                 SyncMaidStatusPacket::decode,
                 SyncMaidStatusPacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+        CHANNEL.registerMessage(
+                id++,
+                OpenChestFilterPacket.class,
+                OpenChestFilterPacket::encode,
+                OpenChestFilterPacket::decode,
+                OpenChestFilterPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_CLIENT)
+        );
+        CHANNEL.registerMessage(
+                id++,
+                SyncChestFilterPacket.class,
+                SyncChestFilterPacket::encode,
+                SyncChestFilterPacket::decode,
+                SyncChestFilterPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER)
         );
     }
 

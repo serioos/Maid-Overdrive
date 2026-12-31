@@ -47,8 +47,7 @@ public class TaskSorter extends AbstractFilterableTask {
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
         return Lists.newArrayList(
-                Pair.of("has_input_chest", m -> BlockFilterHelper.getFilterData(m).getLinkedChest().isPresent()),
-                Pair.of("has_output_chests", m -> !BlockFilterHelper.getFilterData(m).getSorterOutputs().isEmpty())
+                Pair.of("has_input_chest", m -> BlockFilterHelper.getFilterData(m).getLinkedChest().isPresent())
         );
     }
 }

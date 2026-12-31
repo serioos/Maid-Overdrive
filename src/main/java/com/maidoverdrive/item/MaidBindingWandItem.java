@@ -6,6 +6,7 @@ import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.BlockFilterData.SorterOutputEntry;
 import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
+import com.maidoverdrive.data.ChestFilterSavedData;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.task.TaskSorter;
 import com.maidoverdrive.util.BlockFilterHelper;
@@ -13,10 +14,15 @@ import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
@@ -36,7 +42,9 @@ import java.util.*;
 
 /**
  * Maid Binding Wand:
- * - Shift + Right-Click Air: cycles bind mode (Primary/Filter -> Overflow/Output -> Quarry Corners).
+ * - Left-Click a storage container: opens the block & item filter picker for automatic Sorter sorting.
+ * - Shift + Right-Click Air: cycles bind mode (Primary/Filter -> Overflow/Output -> Quarry Corners -> Chest Filter Copy/Paste).
+ * - In Chest Filter Copy/Paste mode: Shift + Right-Click a chest to copy its filter; Right-Click any chest(s) to paste it.
  * - Shift + Right-Click a storage container: copies container coordinates (and dimension).
  * - Shift + Right-Click any block: copies block ID (or sets Quarry Corner 1/2 in Quarry mode).
  * - Shift + Right-Click an owned Maid: copies her full Maid Overdrive config onto the wand!
@@ -56,6 +64,7 @@ public class MaidBindingWandItem extends Item {
     private static final String TARGET_PRIMARY = "primary";
     private static final String TARGET_OVERFLOW = "overflow";
     private static final String TARGET_QUARRY = "quarry";
+    private static final String TARGET_CHEST_FILTER = "chest_filter";
 
     private static final String TAG_CHEST_X = "ChestX";
     private static final String TAG_CHEST_Y = "ChestY";
@@ -71,9 +80,18 @@ public class MaidBindingWandItem extends Item {
     private static final String TAG_HAS_C2 = "HasC2";
     private static final String TAG_COPIED_CONFIG = "CopiedConfig";
     private static final String TAG_COPIED_FROM = "CopiedFrom";
+    private static final String TAG_COPIED_CHEST_FILTER = "CopiedChestFilter";
 
     public MaidBindingWandItem(Properties properties) {
         super(properties);
+    }
+
+    @Override
+    public boolean canAttackBlock(BlockState state, Level level, BlockPos pos, Player player) {
+        if (MaidChestHelper.isStorageContainer(level.getBlockEntity(pos))) {
+            return false;
+        }
+        return super.canAttackBlock(state, level, pos, player);
     }
 
     private String getBindTarget(ItemStack stack) {
@@ -83,7 +101,7 @@ public class MaidBindingWandItem extends Item {
         }
         String raw = tag.getString(TAG_BIND_TARGET);
         return switch (raw) {
-            case TARGET_PRIMARY, TARGET_OVERFLOW, TARGET_QUARRY -> raw;
+            case TARGET_PRIMARY, TARGET_OVERFLOW, TARGET_QUARRY, TARGET_CHEST_FILTER -> raw;
             default -> TARGET_PRIMARY;
         };
     }
@@ -109,6 +127,7 @@ public class MaidBindingWandItem extends Item {
                 String next = switch (current) {
                     case TARGET_PRIMARY -> TARGET_OVERFLOW;
                     case TARGET_OVERFLOW -> TARGET_QUARRY;
+                    case TARGET_QUARRY -> TARGET_CHEST_FILTER;
                     default -> TARGET_PRIMARY;
                 };
                 tag.putString(TAG_BIND_TARGET, next);
@@ -123,6 +142,75 @@ public class MaidBindingWandItem extends Item {
     }
 
     @Override
+    public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext context) {
+        Player player = context.getPlayer();
+        if (player == null || !TARGET_CHEST_FILTER.equals(getBindTarget(stack))) {
+            return InteractionResult.PASS;
+        }
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        if (!MaidChestHelper.isStorageContainer(level.getBlockEntity(pos))) {
+            return InteractionResult.PASS;
+        }
+
+        if (!level.isClientSide && level instanceof ServerLevel serverLevel) {
+            if (player.isShiftKeyDown()) {
+                // Copy chest filter onto the wand
+                List<String> filter = ChestFilterSavedData.get(serverLevel).getFilter(serverLevel, pos);
+                if (filter.isEmpty()) {
+                    player.displayClientMessage(
+                            Component.translatable("message.maidoverdrive.wand.chest_filter_copy_empty",
+                                    pos.getX(), pos.getY(), pos.getZ()).withStyle(ChatFormatting.YELLOW),
+                            true);
+                } else {
+                    ListTag listTag = new ListTag();
+                    for (String id : filter) {
+                        listTag.add(StringTag.valueOf(id));
+                    }
+                    stack.getOrCreateTag().put(TAG_COPIED_CHEST_FILTER, listTag);
+                    level.playSound(null, pos, SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.5f, 1.3f);
+                    player.displayClientMessage(
+                            Component.translatable("message.maidoverdrive.wand.chest_filter_copied",
+                                    filter.size(), pos.getX(), pos.getY(), pos.getZ()).withStyle(ChatFormatting.AQUA),
+                            true);
+                }
+            } else {
+                // Paste copied chest filter onto this chest
+                CompoundTag tag = stack.getTag();
+                if (tag == null || !tag.contains(TAG_COPIED_CHEST_FILTER, Tag.TAG_LIST)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.maidoverdrive.wand.chest_filter_paste_empty")
+                                    .withStyle(ChatFormatting.YELLOW),
+                            true);
+                } else {
+                    ListTag listTag = tag.getList(TAG_COPIED_CHEST_FILTER, Tag.TAG_STRING);
+                    List<String> items = new ArrayList<>(listTag.size());
+                    for (int i = 0; i < listTag.size(); i++) {
+                        String id = listTag.getString(i).trim().toLowerCase(Locale.ROOT);
+                        if (!id.isEmpty()) {
+                            items.add(id);
+                        }
+                    }
+                    if (items.isEmpty()) {
+                        player.displayClientMessage(
+                                Component.translatable("message.maidoverdrive.wand.chest_filter_paste_empty")
+                                        .withStyle(ChatFormatting.YELLOW),
+                                true);
+                    } else {
+                        ChestFilterSavedData.get(serverLevel).setFilter(serverLevel, pos, items);
+                        level.playSound(null, pos, SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.5f, 1.1f);
+                        player.displayClientMessage(
+                                Component.translatable("message.maidoverdrive.wand.chest_filter_pasted",
+                                        items.size(), pos.getX(), pos.getY(), pos.getZ()).withStyle(ChatFormatting.GREEN),
+                                true);
+                    }
+                }
+            }
+        }
+        return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    @Override
     public InteractionResult useOn(UseOnContext context) {
         Player player = context.getPlayer();
         if (player == null || !player.isShiftKeyDown()) {
@@ -132,6 +220,10 @@ public class MaidBindingWandItem extends Item {
         BlockPos pos = context.getClickedPos();
         ItemStack stack = context.getItemInHand();
         String bindTarget = getBindTarget(stack);
+
+        if (TARGET_CHEST_FILTER.equals(bindTarget)) {
+            return InteractionResult.PASS;
+        }
 
         if (!level.isClientSide) {
             CompoundTag tag = stack.getOrCreateTag();
@@ -387,6 +479,13 @@ public class MaidBindingWandItem extends Item {
 
         CompoundTag tag = stack.getTag();
         if (tag != null) {
+            if (tag.contains(TAG_COPIED_CHEST_FILTER, Tag.TAG_LIST)) {
+                int filterCount = tag.getList(TAG_COPIED_CHEST_FILTER, Tag.TAG_STRING).size();
+                if (filterCount > 0) {
+                    tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.chest_filter_copied",
+                            filterCount).withStyle(ChatFormatting.GREEN));
+                }
+            }
             String mode = tag.getString(TAG_MODE);
             if (MODE_CHEST.equals(mode)) {
                 tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.chest",
@@ -415,5 +514,7 @@ public class MaidBindingWandItem extends Item {
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help2").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help3").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help4").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help5").withStyle(ChatFormatting.AQUA));
+        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help6").withStyle(ChatFormatting.AQUA));
     }
 }

@@ -22,10 +22,11 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /**
- * Reusable visual icon-grid item/recipe picker screen used by:
+ * Reusable visual icon-grid item/recipe/block picker screen used by:
  * - Crafter: pick up to N (default 3) craftable recipe outputs.
  * - Trader: pick desired items to buy from villagers.
- * - Sorter: pick item filter(s) for an output chest.
+ * - Sorter: pick item filter(s) for a manually linked output chest.
+ * - Chest Filter: pick blocks & items for a world chest via Binding Wand left-click.
  * Caches option lists client-side and batch-syncs once on close.
  */
 public class ItemPickerScreen extends Screen {
@@ -39,7 +40,8 @@ public class ItemPickerScreen extends Screen {
     public enum PickerMode {
         CRAFTER_RECIPES,
         TRADER_ITEMS,
-        SORTER_FILTER
+        SORTER_FILTER,
+        CHEST_FILTER
     }
 
     private record ItemOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
@@ -70,6 +72,7 @@ public class ItemPickerScreen extends Screen {
     private Button prevBtn;
     private Button nextBtn;
     private Button selectedOnlyBtn;
+    private Button selectAllBtn;
 
     private boolean selectedOnly = false;
     private boolean dirty = false;
@@ -95,13 +98,15 @@ public class ItemPickerScreen extends Screen {
     }
 
     private static List<ItemOption> getOrBuildEligibleItems(PickerMode mode) {
-        List<ItemOption> cached = OPTION_CACHE.get(mode);
+        // Share full item/block list cache between SORTER_FILTER and CHEST_FILTER
+        PickerMode cacheKey = (mode == PickerMode.CHEST_FILTER) ? PickerMode.SORTER_FILTER : mode;
+        List<ItemOption> cached = OPTION_CACHE.get(cacheKey);
         if (cached != null) {
             return cached;
         }
-        List<ItemOption> built = collectEligibleItems(mode);
+        List<ItemOption> built = collectEligibleItems(cacheKey);
         if (!built.isEmpty()) {
-            OPTION_CACHE.put(mode, built);
+            OPTION_CACHE.put(cacheKey, built);
         }
         return built;
     }
@@ -184,36 +189,103 @@ public class ItemPickerScreen extends Screen {
                 }).bounds(this.panelX + 168, this.panelY + 22, 76, 18).build());
 
         int footerY = this.panelY + PANEL_H - 26;
-        this.prevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
-            if (page > 0) {
-                page--;
-                updateButtons();
-            }
-        }).bounds(this.panelX + 12, footerY, 20, 18).build());
+        if (mode == PickerMode.CHEST_FILTER) {
+            this.prevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
+                if (page > 0) {
+                    page--;
+                    updateButtons();
+                }
+            }).bounds(this.panelX + 12, footerY, 20, 18).build());
 
-        this.nextBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
-            if ((page + 1) * PER_PAGE < filtered.size()) {
-                page++;
-                updateButtons();
-            }
-        }).bounds(this.panelX + 76, footerY, 20, 18).build());
+            this.nextBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
+                if ((page + 1) * PER_PAGE < filtered.size()) {
+                    page++;
+                    updateButtons();
+                }
+            }).bounds(this.panelX + 72, footerY, 20, 18).build());
 
-        this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.maidoverdrive.filter.clear"),
-                btn -> {
-                    if (!selectedIds.isEmpty()) {
-                        selectedIds.clear();
-                        dirty = true;
-                        refreshFiltered();
-                    }
-                }).bounds(this.panelX + 114, footerY, 64, 18).build());
+            this.selectAllBtn = this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.picker.select_all"),
+                    btn -> toggleSelectAll())
+                    .bounds(this.panelX + 96, footerY, 64, 18).build());
 
-        this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.maidoverdrive.picker.done"),
-                btn -> this.onClose())
-                .bounds(this.panelX + PANEL_W - 64, footerY, 52, 18).build());
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.clear"),
+                    btn -> {
+                        if (!selectedIds.isEmpty()) {
+                            selectedIds.clear();
+                            dirty = true;
+                            refreshFiltered();
+                        }
+                    }).bounds(this.panelX + 162, footerY, 34, 18).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.picker.done"),
+                    btn -> this.onClose())
+                    .bounds(this.panelX + 198, footerY, 46, 18).build());
+        } else {
+            this.selectAllBtn = null;
+            this.prevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
+                if (page > 0) {
+                    page--;
+                    updateButtons();
+                }
+            }).bounds(this.panelX + 12, footerY, 20, 18).build());
+
+            this.nextBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
+                if ((page + 1) * PER_PAGE < filtered.size()) {
+                    page++;
+                    updateButtons();
+                }
+            }).bounds(this.panelX + 76, footerY, 20, 18).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.clear"),
+                    btn -> {
+                        if (!selectedIds.isEmpty()) {
+                            selectedIds.clear();
+                            dirty = true;
+                            refreshFiltered();
+                        }
+                    }).bounds(this.panelX + 114, footerY, 64, 18).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.picker.done"),
+                    btn -> this.onClose())
+                    .bounds(this.panelX + PANEL_W - 64, footerY, 52, 18).build());
+        }
 
         refreshFiltered();
+    }
+
+    private boolean areAllFilteredSelected() {
+        if (filtered.isEmpty()) return false;
+        for (ItemOption opt : filtered) {
+            if (!selectedIds.contains(opt.id())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void toggleSelectAll() {
+        if (filtered.isEmpty()) return;
+        if (areAllFilteredSelected()) {
+            for (ItemOption opt : filtered) {
+                selectedIds.remove(opt.id());
+            }
+        } else {
+            for (ItemOption opt : filtered) {
+                if (selectedIds.size() >= maxSelections) break;
+                selectedIds.add(opt.id());
+            }
+        }
+        dirty = true;
+        if (selectedOnly) {
+            refreshFiltered();
+        } else {
+            updateButtons();
+        }
     }
 
     private void refreshFiltered() {
@@ -234,6 +306,12 @@ public class ItemPickerScreen extends Screen {
     private void updateButtons() {
         if (prevBtn != null) prevBtn.active = page > 0;
         if (nextBtn != null) nextBtn.active = (page + 1) * PER_PAGE < filtered.size();
+        if (selectAllBtn != null) {
+            selectAllBtn.active = !filtered.isEmpty();
+            selectAllBtn.setMessage(Component.translatable(areAllFilteredSelected()
+                    ? "gui.maidoverdrive.picker.unselect_all"
+                    : "gui.maidoverdrive.picker.select_all"));
+        }
     }
 
     @Override
@@ -243,19 +321,28 @@ public class ItemPickerScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + PANEL_H, 0xEE1E2028);
         graphics.renderOutline(panelX, panelY, PANEL_W, PANEL_H, 0xFF5A6275);
 
-        String titleKey = switch (mode) {
-            case CRAFTER_RECIPES -> "gui.maidoverdrive.item_picker.title.crafter";
-            case TRADER_ITEMS -> "gui.maidoverdrive.item_picker.title.trader";
-            case SORTER_FILTER -> "gui.maidoverdrive.item_picker.title.sorter";
-        };
         boolean atLimit = selectedIds.size() >= maxSelections;
-        Component titleText = Component.translatable(titleKey, selectedIds.size(), maxSelections);
-        graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, atLimit ? 0xFFFFCC66 : 0xFFFFFFFF, true);
+        Component titleText;
+        int titleColor;
+        if (mode == PickerMode.CHEST_FILTER) {
+            titleText = Component.translatable("gui.maidoverdrive.item_picker.title.chest_filter", selectedIds.size());
+            titleColor = 0xFFFFFFFF;
+        } else {
+            String titleKey = switch (mode) {
+                case CRAFTER_RECIPES -> "gui.maidoverdrive.item_picker.title.crafter";
+                case TRADER_ITEMS -> "gui.maidoverdrive.item_picker.title.trader";
+                default -> "gui.maidoverdrive.item_picker.title.sorter";
+            };
+            titleText = Component.translatable(titleKey, selectedIds.size(), maxSelections);
+            titleColor = atLimit ? 0xFFFFCC66 : 0xFFFFFFFF;
+        }
+        graphics.drawString(this.font, titleText, panelX + 12, panelY + 8, titleColor, true);
 
         int totalPages = Math.max(1, (filtered.size() + PER_PAGE - 1) / PER_PAGE);
         String pageLabel = (page + 1) + "/" + totalPages;
         int labelW = this.font.width(pageLabel);
-        graphics.drawString(this.font, pageLabel, panelX + 54 - labelW / 2, panelY + PANEL_H - 21, 0xFFCCCCCC, false);
+        int pageCenterX = (mode == PickerMode.CHEST_FILTER) ? (panelX + 52) : (panelX + 54);
+        graphics.drawString(this.font, pageLabel, pageCenterX - labelW / 2, panelY + PANEL_H - 21, 0xFFCCCCCC, false);
 
         super.render(graphics, mouseX, mouseY, partialTick);
 
