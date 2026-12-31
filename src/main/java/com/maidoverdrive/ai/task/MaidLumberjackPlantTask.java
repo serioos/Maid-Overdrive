@@ -188,7 +188,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
         // 2. Otherwise scan nearby open soil with clean spacing away from existing trees & structures
         BlockPos origin = maid.blockPosition();
-        int horizRange = Math.min(10, Math.max(4, maid.searchRadius()));
+        int horizRange = Math.min(10, Math.max(4, (int) maid.searchRadius()));
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
         for (int r = 1; r <= horizRange; r++) {
