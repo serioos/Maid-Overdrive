@@ -8,6 +8,7 @@ import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.task.TaskLumberjack;
 import com.maidoverdrive.task.TaskMiner;
 import com.maidoverdrive.task.TaskShoveler;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -28,12 +29,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Evaluates whether a BlockState passes the maid's active task's TaskFilterProfile.
- * Whitelist and Blacklist lists are kept completely independent per task, with dedicated
- * mode-aware presets for each gathering task.
- * Uses pre-compiled O(1) block/tag sets from TaskFilterProfile for fast world scans.
+ * Evaluates whether a BlockState passes the maid's active task's TaskFilterProfile,
+ * manages mode-aware Whitelist/Blacklist presets, and resolves per-maid Home Mode work radius.
  */
 public final class BlockFilterHelper {
+    public static final int[] WORK_RADIUS_STEPS = {0, 4, 8, 12, 16, 20, 24, 32, 40, 48};
+
     // --- Miner Presets ---
     public static final List<String> PRESET_MINER_WHITELIST_VANILLA = List.of(
             "minecraft:coal_ore", "minecraft:deepslate_coal_ore",
@@ -143,6 +144,61 @@ public final class BlockFilterHelper {
     public static final List<String> PRESET_MINER_ORES = List.of("#forge:ores");
     public static final List<String> PRESET_MINER_VALUABLE = PRESET_MINER_WHITELIST_VANILLA;
     public static final List<String> PRESET_SHOVELER = PRESET_SHOVELER_WHITELIST;
+
+    /**
+     * Steps through WORK_RADIUS_STEPS by delta (-1 or +1) for GUI adjustment buttons.
+     */
+    public static int stepWorkRadius(int current, int delta) {
+        int idx = 0;
+        for (int i = 0; i < WORK_RADIUS_STEPS.length; i++) {
+            if (WORK_RADIUS_STEPS[i] <= current) {
+                idx = i;
+            }
+        }
+        int nextIdx = Math.max(0, Math.min(WORK_RADIUS_STEPS.length - 1, idx + delta));
+        return WORK_RADIUS_STEPS[nextIdx];
+    }
+
+    /**
+     * Ensures a maid in Home Mode has her vanilla Mob restriction radius synchronized with
+     * her custom workRadius setting so TLM's home-return AI never yanks her back early.
+     */
+    public static void syncHomeRadius(EntityMaid maid) {
+        int custom = getFilterData(maid).getWorkRadius();
+        if (custom > 0 && maid.isHomeModeEnable() && maid.hasRestriction()) {
+            if ((int) maid.getRestrictRadius() != custom) {
+                maid.restrictTo(maid.getRestrictCenter(), custom);
+            }
+        }
+    }
+
+    /**
+     * Returns the effective horizontal work radius for a maid: her custom workRadius if set
+     * (in Home Mode), otherwise Touhou Little Maid's default search/restrict radius.
+     */
+    public static int getEffectiveWorkRadius(EntityMaid maid) {
+        syncHomeRadius(maid);
+        int custom = getFilterData(maid).getWorkRadius();
+        if (custom > 0 && maid.isHomeModeEnable()) {
+            return custom;
+        }
+        int tlmRadius = (int) maid.searchRadius();
+        return tlmRadius > 0 ? tlmRadius : Math.max(8, (int) maid.getRestrictRadius());
+    }
+
+    /**
+     * Checks whether pos lies inside the maid's active Home Mode work radius (or vanilla restriction).
+     */
+    public static boolean isWithinWorkArea(EntityMaid maid, BlockPos pos) {
+        int custom = getFilterData(maid).getWorkRadius();
+        if (custom > 0 && maid.isHomeModeEnable() && maid.hasRestriction()) {
+            BlockPos center = maid.getRestrictCenter();
+            int dx = pos.getX() - center.getX();
+            int dz = pos.getZ() - center.getZ();
+            return (dx * dx + dz * dz) <= (custom * custom);
+        }
+        return maid.isWithinRestriction(pos);
+    }
 
     /**
      * Returns the appropriate block preset for the given task and active filter mode

@@ -25,17 +25,19 @@ public class SyncBlockFilterPacket {
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
     private final boolean autoDeposit;
+    private final int workRadius;
 
     public SyncBlockFilterPacket(int maidEntityId, BlockFilterData data) {
-        this(maidEntityId, data.getProfiles(), data.getLinkedChest(), data.isAutoDeposit());
+        this(maidEntityId, data.getProfiles(), data.getLinkedChest(), data.isAutoDeposit(), data.getWorkRadius());
     }
 
     public SyncBlockFilterPacket(int maidEntityId, Map<String, TaskFilterProfile> profiles,
-                                 Optional<BlockPos> linkedChest, boolean autoDeposit) {
+                                 Optional<BlockPos> linkedChest, boolean autoDeposit, int workRadius) {
         this.maidEntityId = maidEntityId;
         this.profiles = profiles;
         this.linkedChest = linkedChest;
         this.autoDeposit = autoDeposit;
+        this.workRadius = Math.max(0, Math.min(workRadius, BlockFilterData.MAX_WORK_RADIUS));
     }
 
     public static void encode(SyncBlockFilterPacket msg, FriendlyByteBuf buf) {
@@ -55,6 +57,7 @@ public class SyncBlockFilterPacket {
         }
         buf.writeOptional(msg.linkedChest, FriendlyByteBuf::writeBlockPos);
         buf.writeBoolean(msg.autoDeposit);
+        buf.writeVarInt(msg.workRadius);
     }
 
     private static void writeStringList(FriendlyByteBuf buf, List<String> list) {
@@ -90,7 +93,8 @@ public class SyncBlockFilterPacket {
         }
         Optional<BlockPos> chest = buf.readOptional(FriendlyByteBuf::readBlockPos);
         boolean autoDeposit = buf.readBoolean();
-        return new SyncBlockFilterPacket(id, profiles, chest, autoDeposit);
+        int workRadius = Math.max(0, Math.min(buf.readVarInt(), BlockFilterData.MAX_WORK_RADIUS));
+        return new SyncBlockFilterPacket(id, profiles, chest, autoDeposit, workRadius);
     }
 
     public static void handle(SyncBlockFilterPacket msg, Supplier<NetworkEvent.Context> ctxSupplier) {
@@ -102,8 +106,12 @@ public class SyncBlockFilterPacket {
             }
             Entity entity = sender.level().getEntity(msg.maidEntityId);
             if (entity instanceof EntityMaid maid && maid.isOwnedBy(sender)) {
-                BlockFilterData updated = new BlockFilterData(msg.profiles, msg.linkedChest, msg.autoDeposit);
+                BlockFilterData updated = new BlockFilterData(msg.profiles, msg.linkedChest, msg.autoDeposit, msg.workRadius);
                 maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, updated);
+                if (maid.isHomeModeEnable() && maid.hasRestriction()) {
+                    int targetRadius = updated.getWorkRadius() > 0 ? updated.getWorkRadius() : 16;
+                    maid.restrictTo(maid.getRestrictCenter(), targetRadius);
+                }
             }
         });
         ctx.setPacketHandled(true);

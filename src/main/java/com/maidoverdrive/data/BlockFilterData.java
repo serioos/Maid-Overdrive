@@ -17,9 +17,10 @@ import java.util.*;
  * Per-maid persistent & synced configuration for Maid Overdrive tasks.
  * Stores an independent TaskFilterProfile per task UID, with separate
  * whitelist and blacklist entry lists so switching tasks or modes never leaks selections,
- * plus per-maid chest linking and auto-deposit toggle.
+ * plus per-maid chest linking, auto-deposit toggle, and Home Mode work radius.
  */
 public class BlockFilterData {
+    public static final int MAX_WORK_RADIUS = 48;
 
     /**
      * Pre-compiled O(1) block and tag matcher cached per TaskFilterProfile so scanning
@@ -187,25 +188,33 @@ public class BlockFilterData {
                     .optionalFieldOf("profiles", Map.of())
                     .forGetter(BlockFilterData::getProfiles),
             BlockPos.CODEC.optionalFieldOf("linked_chest").forGetter(BlockFilterData::getLinkedChest),
-            Codec.BOOL.optionalFieldOf("auto_deposit", true).forGetter(BlockFilterData::isAutoDeposit)
+            Codec.BOOL.optionalFieldOf("auto_deposit", true).forGetter(BlockFilterData::isAutoDeposit),
+            Codec.INT.optionalFieldOf("work_radius", 0).forGetter(BlockFilterData::getWorkRadius)
     ).apply(instance, BlockFilterData::new));
 
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;
     private final boolean autoDeposit;
+    private final int workRadius;
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest) {
-        this(profiles, linkedChest, true);
+        this(profiles, linkedChest, true, 0);
     }
 
     public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest, boolean autoDeposit) {
+        this(profiles, linkedChest, autoDeposit, 0);
+    }
+
+    public BlockFilterData(Map<String, TaskFilterProfile> profiles, Optional<BlockPos> linkedChest,
+                           boolean autoDeposit, int workRadius) {
         this.profiles = new LinkedHashMap<>(profiles);
         this.linkedChest = linkedChest;
         this.autoDeposit = autoDeposit;
+        this.workRadius = Math.max(0, Math.min(workRadius, MAX_WORK_RADIUS));
     }
 
     public static BlockFilterData createDefault() {
-        return new BlockFilterData(Map.of(), Optional.empty(), true);
+        return new BlockFilterData(Map.of(), Optional.empty(), true, 0);
     }
 
     public Map<String, TaskFilterProfile> getProfiles() {
@@ -219,7 +228,7 @@ public class BlockFilterData {
     public BlockFilterData withProfile(String taskId, TaskFilterProfile profile) {
         Map<String, TaskFilterProfile> next = new LinkedHashMap<>(this.profiles);
         next.put(taskId, profile);
-        return new BlockFilterData(next, this.linkedChest, this.autoDeposit);
+        return new BlockFilterData(next, this.linkedChest, this.autoDeposit, this.workRadius);
     }
 
     public Optional<BlockPos> getLinkedChest() {
@@ -227,7 +236,7 @@ public class BlockFilterData {
     }
 
     public BlockFilterData withLinkedChest(Optional<BlockPos> newChest) {
-        return new BlockFilterData(this.profiles, newChest, this.autoDeposit);
+        return new BlockFilterData(this.profiles, newChest, this.autoDeposit, this.workRadius);
     }
 
     public boolean isAutoDeposit() {
@@ -235,6 +244,17 @@ public class BlockFilterData {
     }
 
     public BlockFilterData withAutoDeposit(boolean newAutoDeposit) {
-        return new BlockFilterData(this.profiles, this.linkedChest, newAutoDeposit);
+        return new BlockFilterData(this.profiles, this.linkedChest, newAutoDeposit, this.workRadius);
+    }
+
+    /**
+     * Custom Home Mode work radius in blocks (0 = use Touhou Little Maid's default radius).
+     */
+    public int getWorkRadius() {
+        return workRadius;
+    }
+
+    public BlockFilterData withWorkRadius(int newWorkRadius) {
+        return new BlockFilterData(this.profiles, this.linkedChest, this.autoDeposit, newWorkRadius);
     }
 }

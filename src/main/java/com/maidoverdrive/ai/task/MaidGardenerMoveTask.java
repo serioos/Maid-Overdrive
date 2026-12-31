@@ -2,6 +2,7 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToBlockTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -23,8 +24,14 @@ public class MaidGardenerMoveTask extends MaidMoveToBlockTask {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
+        BlockFilterHelper.syncHomeRadius(maid);
         // Rate-limit first via super.checkExtraStartConditions before checking inventory/chests
         return super.checkExtraStartConditions(worldIn, maid) && hasBonemeal(worldIn, maid);
+    }
+
+    @Override
+    protected int getHorizontalSearchRange(EntityMaid maid) {
+        return BlockFilterHelper.getEffectiveWorkRadius(maid);
     }
 
     @Override
@@ -53,7 +60,7 @@ public class MaidGardenerMoveTask extends MaidMoveToBlockTask {
                 return true;
             }
         }
-        return MaidChestHelper.findLinkedOrNearestChest(level, maid, Math.max(8, (int) maid.getRestrictRadius()))
+        return MaidChestHelper.findLinkedOrNearestChest(level, maid, Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid)))
                 .flatMap(pos -> MaidChestHelper.getItemHandler(level, pos))
                 .map(chest -> {
                     for (int i = 0; i < chest.getSlots(); i++) {

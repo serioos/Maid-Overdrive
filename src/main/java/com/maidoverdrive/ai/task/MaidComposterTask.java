@@ -2,6 +2,7 @@ package com.maidoverdrive.ai.task;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -44,7 +45,7 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
         }
         scanCooldown = 14;
 
-        int radius = Math.max(8, (int) maid.getRestrictRadius());
+        int radius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
         BlockPos center = maid.hasRestriction() ? maid.getRestrictCenter() : maid.blockPosition();
         BlockPos maidPos = maid.blockPosition();
         Optional<BlockPos> chestPosOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);

@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "maidoverdrive.refmap.json",
   "mixins": [
+    "MixinCampfireBlockEntity",
     "MixinMaidCheckRateTask",
     "MixinMaidMoveToBlockTask"
   ],

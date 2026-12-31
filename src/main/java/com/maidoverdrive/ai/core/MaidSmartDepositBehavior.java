@@ -67,7 +67,7 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
         if (!MaidChestHelper.hasDepositableItems(maid)) {
             return false;
         }
-        int searchRadius = Math.max(8, (int) maid.getRestrictRadius());
+        int searchRadius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
         Optional<BlockPos> chest = MaidChestHelper.findLinkedOrNearestChest(level, maid, searchRadius);
         if (chest.isEmpty()) {
             if (inventoryFull) {

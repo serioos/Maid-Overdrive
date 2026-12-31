@@ -5,6 +5,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.MaidPathFindingBFS;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,7 +23,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Shared base for gathering move tasks (Miner, Shoveler, Lumberjack).
  *
- * Ensures maids pause gathering when their inventory is full, and only target blocks that are:
+ * Ensures maids respect their configured Home Mode work radius, pause gathering when their
+ * inventory is full, and only target blocks that are:
  * 1. Exposed (not completely buried inside solid blocks).
  * 2. Reachable from a real walkable floor tile within comfortable reach
  *    (up to 3 blocks above feet and 1 block below feet, never standing directly on top of the target).
@@ -42,7 +44,13 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
+        BlockFilterHelper.syncHomeRadius(maid);
         return super.checkExtraStartConditions(worldIn, maid) && MaidChestHelper.hasEmptySlot(maid);
+    }
+
+    @Override
+    protected int getHorizontalSearchRange(EntityMaid maid) {
+        return BlockFilterHelper.getEffectiveWorkRadius(maid);
     }
 
     @Override
@@ -52,7 +60,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                 maid.getNavigation().getNodeEvaluator(),
                 worldIn,
                 maid,
-                maid.searchRadius(),
+                (float) BlockFilterHelper.getEffectiveWorkRadius(maid),
                 verticalBfs
         );
     }
@@ -89,7 +97,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                     for (int x = 0; x <= r; x = x > 0 ? -x : 1 - x) {
                         for (int z = x < r && x > -r ? r : 0; z <= r; z = z > 0 ? -z : 1 - z) {
                             cursor.setWithOffset(origin, x, y, z);
-                            if (!maid.isWithinRestriction(cursor)) {
+                            if (!BlockFilterHelper.isWithinWorkArea(maid, cursor)) {
                                 continue;
                             }
                             if (!isWithinOwnerFollowRange(maid, cursor)) {
@@ -130,10 +138,11 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     }
 
     private BlockPos getSearchOrigin(EntityMaid maid) {
+        int workRadius = BlockFilterHelper.getEffectiveWorkRadius(maid);
         if (this.lastWorkPos != null
-                && maid.isWithinRestriction(this.lastWorkPos)
+                && BlockFilterHelper.isWithinWorkArea(maid, this.lastWorkPos)
                 && isWithinOwnerFollowRange(maid, this.lastWorkPos)
-                && this.lastWorkPos.closerThan(maid.blockPosition(), Math.max(16.0D, maid.searchRadius()))) {
+                && this.lastWorkPos.closerThan(maid.blockPosition(), Math.max(16.0D, (double) workRadius))) {
             return this.lastWorkPos;
         }
         if (maid.hasRestriction()) {

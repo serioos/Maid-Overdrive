@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Allows a Lumberjack maid to continue planting saplings she carries even while
  * tree-cutting is paused due to a full inventory (or when no trees are currently targeted).
  * Prioritizes recently felled tree bases that couldn't be replanted immediately, then
- * well-spaced open soil spots away from player structures.
+ * well-spaced open soil spots within her Home Mode work radius away from player structures.
  */
 public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
     private static final Map<UUID, Deque<BlockPos>> PENDING_SPOTS = new ConcurrentHashMap<>();
@@ -69,6 +69,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
+        BlockFilterHelper.syncHomeRadius(maid);
         if (!BlockFilterHelper.getProfile(maid).isAutoReplant()) {
             return false;
         }
@@ -179,7 +180,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                 BlockPos spot = pending.pollFirst();
                 if (spot == null) continue;
                 if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, spot, gameTime)) continue;
-                if (!maid.isWithinRestriction(spot) || !isWithinOwnerFollowRange(maid, spot)) continue;
+                if (!BlockFilterHelper.isWithinWorkArea(maid, spot) || !isWithinOwnerFollowRange(maid, spot)) continue;
                 if (isValidPendingSpot(level, spot, saplingState)) {
                     return spot;
                 }
@@ -188,7 +189,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
         // 2. Otherwise scan nearby open soil with clean spacing away from existing trees & structures
         BlockPos origin = maid.blockPosition();
-        int horizRange = Math.min(10, Math.max(4, (int) maid.searchRadius()));
+        int horizRange = Math.min(16, Math.max(4, BlockFilterHelper.getEffectiveWorkRadius(maid)));
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
         for (int r = 1; r <= horizRange; r++) {
@@ -197,7 +198,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                     if (Math.abs(x) != r && Math.abs(z) != r) continue;
                     for (int dy = 0; dy <= 3; dy = dy > 0 ? -dy : 1 - dy) {
                         cursor.setWithOffset(origin, x, dy, z);
-                        if (!maid.isWithinRestriction(cursor) || !isWithinOwnerFollowRange(maid, cursor)) {
+                        if (!BlockFilterHelper.isWithinWorkArea(maid, cursor) || !isWithinOwnerFollowRange(maid, cursor)) {
                             continue;
                         }
                         if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) {

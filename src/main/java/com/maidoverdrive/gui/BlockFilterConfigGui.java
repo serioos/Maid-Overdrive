@@ -25,12 +25,11 @@ import java.util.Optional;
 
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
- * Keeps block lists completely separate per task and between Whitelist/Blacklist modes,
- * with a per-maid Chest Auto-Deposit toggle, mode-aware Presets, and a dedicated
- * Replant Saplings toggle on Lumberjack.
+ * Supports per-task block filters, per-maid Chest Auto-Deposit toggle, mode-aware Presets,
+ * Lumberjack Replant Saplings toggle, and per-maid Home Mode Work Radius adjustment.
  */
 public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigContainer> {
-    private static final int ROWS_PER_PAGE = 4;
+    private static final int ROWS_PER_PAGE = 3;
 
     private BlockFilterData localData;
     private EditBox inputBox;
@@ -47,6 +46,12 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
 
     private TaskFilterProfile currentProfile() {
         return this.localData.getProfile(taskId());
+    }
+
+    private boolean isGatheringFilterTask() {
+        return this.maid.getTask() instanceof TaskLumberjack
+                || this.maid.getTask() instanceof TaskMiner
+                || this.maid.getTask() instanceof TaskShoveler;
     }
 
     private void applyClientData(BlockFilterData updated) {
@@ -75,15 +80,60 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         return Component.translatable("gui.maidoverdrive.filter.preset");
     }
 
+    private Component getRadiusValueComponent() {
+        int r = localData.getWorkRadius();
+        if (r <= 0) {
+            return Component.translatable("gui.maidoverdrive.filter.radius.auto");
+        }
+        return Component.translatable("gui.maidoverdrive.filter.radius.value", r);
+    }
+
+    private void addRadiusButtons(int startX, int radiusY, int height) {
+        Tooltip radiusTooltip = Tooltip.create(Component.translatable("gui.maidoverdrive.filter.radius.tooltip"));
+
+        this.addRenderableWidget(Button.builder(Component.literal("-"), btn -> {
+            int next = BlockFilterHelper.stepWorkRadius(localData.getWorkRadius(), -1);
+            if (next != localData.getWorkRadius()) {
+                applyClientData(localData.withWorkRadius(next));
+                syncAndRebuild();
+            }
+        }).tooltip(radiusTooltip).bounds(startX + 80, radiusY, 16, height).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("+"), btn -> {
+            int next = BlockFilterHelper.stepWorkRadius(localData.getWorkRadius(), 1);
+            if (next != localData.getWorkRadius()) {
+                applyClientData(localData.withWorkRadius(next));
+                syncAndRebuild();
+            }
+        }).tooltip(radiusTooltip).bounds(startX + 145, radiusY, 16, height).build());
+    }
+
     @Override
     protected void initAdditionWidgets() {
         super.initAdditionWidgets();
         this.localData = BlockFilterHelper.getFilterData(this.maid);
-        TaskFilterProfile profile = currentProfile();
-        boolean isLumberjack = this.maid.getTask() instanceof TaskLumberjack;
 
         int startX = this.leftPos + 86;
         int startY = this.topPos + 28;
+
+        // Compact panel for non-filter tasks (Chef, Bonemealer, Composter): Home Radius + Chest Unlink
+        if (!isGatheringFilterTask()) {
+            this.inputBox = null;
+            addRadiusButtons(startX, startY + 6, 16);
+
+            if (localData.getLinkedChest().isPresent()) {
+                this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.maidoverdrive.filter.clear_chest"),
+                        btn -> {
+                            applyClientData(localData.withLinkedChest(Optional.empty()));
+                            syncAndRebuild();
+                        }).bounds(startX + 116, startY + 46, 45, 16).build());
+            }
+            return;
+        }
+
+        TaskFilterProfile profile = currentProfile();
+        boolean isLumberjack = this.maid.getTask() instanceof TaskLumberjack;
 
         // Row 1: Whitelist/Blacklist + Vein/Tree (+ Plant toggle on Lumberjack)
         if (isLumberjack) {
@@ -196,12 +246,12 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         }
                 ))).bounds(startX + 128, startY + 38, 33, 16).build());
 
-        // Row 4..7: Paginated active block entries with delete buttons
+        // Row 4..6: Paginated active block entries (3 rows) with delete buttons
         List<String> entries = profile.getActiveEntries();
         int maxPage = Math.max(0, (entries.size() - 1) / ROWS_PER_PAGE);
         if (page > maxPage) page = maxPage;
 
-        int listY = startY + 58;
+        int listY = startY + 57;
         int startIndex = page * ROWS_PER_PAGE;
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = startIndex + i;
@@ -216,8 +266,12 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             }).bounds(startX + 145, listY + i * 14, 16, 12).build());
         }
 
-        // Pagination + Unlink Chest row
-        int footerY = listY + ROWS_PER_PAGE * 14 + 4;
+        // Home Mode Work Radius row
+        int radiusY = startY + 101;
+        addRadiusButtons(startX, radiusY, 14);
+
+        // Footer: Pagination + Unlink Chest row
+        int footerY = startY + 118;
         if (entries.size() > ROWS_PER_PAGE) {
             this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
                 if (page > 0) {
@@ -248,8 +302,26 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
     protected void renderAddition(GuiGraphics graphics, int mouseX, int mouseY, float partialTicks) {
         super.renderAddition(graphics, mouseX, mouseY, partialTicks);
         int startX = this.leftPos + 86;
-        int listY = this.topPos + 28 + 58;
+        int startY = this.topPos + 28;
 
+        if (!isGatheringFilterTask()) {
+            int radiusY = startY + 6;
+            graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.label"),
+                    startX + 2, radiusY + 4, 0x333333, false);
+            graphics.drawCenteredString(this.font, getRadiusValueComponent(),
+                    startX + 120, radiusY + 4, 0x225588);
+
+            graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.hint"),
+                    startX + 2, startY + 28, 0x666666, false);
+
+            Component chestText = localData.getLinkedChest()
+                    .map(pos -> Component.translatable("gui.maidoverdrive.filter.chest", pos.getX(), pos.getY(), pos.getZ()))
+                    .orElseGet(() -> Component.translatable("gui.maidoverdrive.filter.chest.none"));
+            graphics.drawString(this.font, chestText, startX + 2, startY + 50, 0x225588, false);
+            return;
+        }
+
+        int listY = startY + 57;
         List<String> entries = currentProfile().getActiveEntries();
         int startIndex = page * ROWS_PER_PAGE;
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
@@ -262,7 +334,15 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             graphics.drawString(this.font, label, startX + 2, listY + i * 14 + 2, 0x333333, false);
         }
 
-        int chestY = listY + ROWS_PER_PAGE * 14 + 6;
+        // Home Mode Work Radius label + centered value
+        int radiusY = startY + 101;
+        graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.label"),
+                startX + 2, radiusY + 3, 0x333333, false);
+        graphics.drawCenteredString(this.font, getRadiusValueComponent(),
+                startX + 120, radiusY + 3, 0x225588);
+
+        // Footer chest status
+        int chestY = startY + 120;
         Component chestText;
         int chestColor;
         if (!localData.isAutoDeposit()) {
