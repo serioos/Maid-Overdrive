@@ -7,6 +7,7 @@ import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
 import net.minecraft.core.BlockPos;
@@ -20,7 +21,8 @@ import java.util.List;
 
 /**
  * Vein-mines filtered ores/blocks safely (avoiding lava, never mining directly beneath
- * the maid's feet, respecting Fortune/Silk Touch, harvest tiers, & durability).
+ * the maid's feet, pausing when inventory is full, respecting Fortune/Silk Touch,
+ * harvest tiers, & durability).
  */
 public class MaidMinerBreakTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -41,6 +43,13 @@ public class MaidMinerBreakTask extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
+            // Pause cleanly if backpack is already full (don't blacklist the block)
+            if (!MaidChestHelper.hasEmptySlot(maid)) {
+                maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                return;
+            }
+
             BlockPos origin = tracker.currentBlockPosition().immutable();
             BlockState state = level.getBlockState(origin);
             boolean brokeAny = false;
@@ -53,6 +62,9 @@ public class MaidMinerBreakTask extends Behavior<EntityMaid> {
                     int maxBlocks = MaidOverdriveConfig.MAX_VEIN_BLOCKS.get();
                     List<BlockPos> vein = VeinFinder.findVein(level, origin, maid.blockPosition(), maxBlocks, true);
                     for (BlockPos blockPos : vein) {
+                        if (!MaidChestHelper.hasEmptySlot(maid)) {
+                            break;
+                        }
                         BlockState currentState = level.getBlockState(blockPos);
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isPickaxe)
                                 || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {

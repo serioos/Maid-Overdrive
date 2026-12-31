@@ -5,6 +5,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.MaidPathFindingBFS;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -21,7 +22,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Shared base for gathering move tasks (Miner, Shoveler, Lumberjack).
  *
- * Ensures maids only target blocks that are:
+ * Ensures maids pause gathering when their inventory is full, and only target blocks that are:
  * 1. Exposed (not completely buried inside solid blocks).
  * 2. Reachable from a real walkable floor tile within comfortable reach
  *    (up to 3 blocks above feet and 1 block below feet, never standing directly on top of the target).
@@ -37,6 +38,11 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
         super(movementSpeed, MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get());
         this.moveSpeed = movementSpeed;
         this.reachDistance = reachDistance;
+    }
+
+    @Override
+    protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
+        return super.checkExtraStartConditions(worldIn, maid) && MaidChestHelper.hasEmptySlot(maid);
     }
 
     @Override

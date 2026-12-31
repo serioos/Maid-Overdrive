@@ -2,6 +2,7 @@ package com.maidoverdrive.ai.core;
 
 import com.github.tartaricacid.touhoulittlemaid.api.task.IMaidTask;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
+import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.task.TaskLumberjack;
@@ -20,17 +21,19 @@ import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import java.util.Optional;
 
 /**
- * When a gathering maid's inventory exceeds the configured fullness threshold,
- * walks to her linked (or nearest) chest and deposits gathered resources automatically.
+ * When a gathering maid's inventory is full or exceeds the configured fullness threshold,
+ * pauses gathering, walks to her linked (or nearest) chest, and deposits gathered resources
+ * automatically before resuming work.
  */
 public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     private BlockPos targetChest = null;
     private int checkCooldown = 0;
+    private int chestFullBackoff = 0;
 
     public MaidSmartDepositBehavior() {
         super(ImmutableMap.of(
                 MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED
-        ), 160);
+        ), 300);
     }
 
     @Override
@@ -42,13 +45,20 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
         if (!(task instanceof TaskLumberjack || task instanceof TaskMiner || task instanceof TaskShoveler)) {
             return false;
         }
-        if (checkCooldown > 0) {
-            checkCooldown--;
+        if (chestFullBackoff > 0) {
+            chestFullBackoff--;
             return false;
         }
-        checkCooldown = 40;
-        if (MaidChestHelper.getInventoryFullness(maid) < MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get()) {
-            return false;
+        boolean inventoryFull = !MaidChestHelper.hasEmptySlot(maid);
+        if (!inventoryFull) {
+            if (checkCooldown > 0) {
+                checkCooldown--;
+                return false;
+            }
+            checkCooldown = 40;
+            if (MaidChestHelper.getInventoryFullness(maid) < MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get()) {
+                return false;
+            }
         }
         if (!MaidChestHelper.hasDepositableItems(maid)) {
             return false;
@@ -56,6 +66,9 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
         int searchRadius = Math.max(8, (int) maid.getRestrictRadius());
         Optional<BlockPos> chest = MaidChestHelper.findLinkedOrNearestChest(level, maid, searchRadius);
         if (chest.isEmpty()) {
+            if (inventoryFull) {
+                chestFullBackoff = 60;
+            }
             return false;
         }
         targetChest = chest.get();
@@ -65,6 +78,8 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetChest != null) {
+            // Clear active mining/chopping/digging target so she empties her inventory first
+            maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
             BehaviorUtils.setWalkAndLookTargetMemories(maid, targetChest, 0.7f, 2);
         }
     }
@@ -73,7 +88,8 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
         return targetChest != null
                 && MaidChestHelper.hasDepositableItems(maid)
-                && MaidChestHelper.getInventoryFullness(maid) >= MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get() * 0.5;
+                && (!MaidChestHelper.hasEmptySlot(maid)
+                        || MaidChestHelper.getInventoryFullness(maid) >= MaidOverdriveConfig.AUTO_DEPOSIT_THRESHOLD.get() * 0.5);
     }
 
     @Override
@@ -87,8 +103,8 @@ public class MaidSmartDepositBehavior extends Behavior<EntityMaid> {
                 maid.swing(InteractionHand.MAIN_HAND);
                 maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
             } else {
-                // Chest is likely full; back off for 10 seconds so the maid resumes working instead of looping
-                checkCooldown = 200;
+                // Chest is full or unavailable; back off before checking again
+                chestFullBackoff = 100;
             }
             targetChest = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);

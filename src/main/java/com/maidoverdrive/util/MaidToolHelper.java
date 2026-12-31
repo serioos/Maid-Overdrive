@@ -16,11 +16,12 @@ import net.minecraftforge.common.ToolActions;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 /**
  * Smart tool selection, auto-swapping, harvest-tier checking, durability protection,
- * and drop-to-inventory block breaking.
+ * and direct-to-inventory block breaking (no ground item drops unless inventory overflows).
  */
 public final class MaidToolHelper {
 
@@ -169,7 +170,8 @@ public final class MaidToolHelper {
 
     /**
      * Breaks a block with the maid's mainhand tool, respecting tool harvest tiers, Fortune/Silk Touch,
-     * durability protection, sound/particles, and routing drops directly into the maid's inventory.
+     * durability protection, sound/particles, and inserting drops directly into the maid's inventory
+     * without spawning ground item entities.
      */
     public static boolean breakBlockWithTool(ServerLevel level, EntityMaid maid, BlockPos pos) {
         if (!maid.canDestroyBlock(pos)) {
@@ -185,10 +187,23 @@ public final class MaidToolHelper {
         }
 
         BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
-        level.levelEvent(2001, pos, Block.getId(state));
-        maid.dropResourcesToMaidInv(state, level, pos, blockEntity, maid, tool);
+        List<ItemStack> drops = Block.getDrops(state, level, pos, blockEntity, maid, tool);
         boolean removed = level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         if (removed) {
+            level.levelEvent(2001, pos, Block.getId(state));
+            IItemHandler backpack = maid.getAvailableBackpackInv();
+            for (ItemStack drop : drops) {
+                if (drop.isEmpty()) {
+                    continue;
+                }
+                ItemStack remainder = ItemHandlerHelper.insertItemStacked(backpack, drop, false);
+                if (!remainder.isEmpty()) {
+                    remainder = ItemHandlerHelper.insertItemStacked(maid.getAvailableInv(true), remainder, false);
+                    if (!remainder.isEmpty()) {
+                        Block.popResource(level, pos, remainder);
+                    }
+                }
+            }
             maid.swing(InteractionHand.MAIN_HAND);
             if (tool.isDamageableItem()) {
                 tool.hurtAndBreak(1, maid, m -> {

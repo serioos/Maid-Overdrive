@@ -15,12 +15,14 @@ import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Helper for finding a maid's linked (or nearest) container via chunk BlockEntity maps
- * and safely depositing/extracting items.
+ * Helper for finding a maid's linked (or nearest) container via chunk BlockEntity maps,
+ * checking inventory space, and safely depositing/extracting items.
  */
 public final class MaidChestHelper {
 
@@ -89,6 +91,21 @@ public final class MaidChestHelper {
     }
 
     /**
+     * Returns true if the maid's backpack inventory has at least one empty slot
+     * to accept newly gathered items.
+     */
+    public static boolean hasEmptySlot(EntityMaid maid) {
+        IItemHandler inv = maid.getAvailableBackpackInv();
+        int total = inv.getSlots();
+        for (int i = 0; i < total; i++) {
+            if (inv.getStackInSlot(i).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Computes fraction [0.0 .. 1.0] of occupied slots in the maid's backpack/inventory.
      */
     public static double getInventoryFullness(EntityMaid maid) {
@@ -106,30 +123,55 @@ public final class MaidChestHelper {
 
     /**
      * Returns true if the maid has at least one gathered/depositable item in her backpack
-     * (excluding tools, weapons, armor, food, saplings, bonemeal, and torches).
+     * (excluding tools, weapons, armor, food, torches, and 1 reserve stack per sapling type / bonemeal).
      */
     public static boolean hasDepositableItems(EntityMaid maid) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
+        Set<Item> reservedSaplings = new HashSet<>();
+        boolean reservedBoneMeal = false;
         for (int i = 0; i < maidInv.getSlots(); i++) {
             ItemStack stack = maidInv.getStackInSlot(i);
-            if (!stack.isEmpty() && !shouldKeepInMaid(stack)) {
-                return true;
+            if (stack.isEmpty() || shouldAlwaysKeepInMaid(stack)) {
+                continue;
             }
+            if (stack.is(ItemTags.SAPLINGS)) {
+                if (reservedSaplings.add(stack.getItem())) {
+                    continue;
+                }
+            } else if (stack.getItem() == Items.BONE_MEAL) {
+                if (!reservedBoneMeal) {
+                    reservedBoneMeal = true;
+                    continue;
+                }
+            }
+            return true;
         }
         return false;
     }
 
     /**
      * Deposits non-essential gathered items from the maid's backpack into the target chest,
-     * preserving tools, weapons, armor, food, torches, and a reserve stack of saplings/bonemeal.
+     * preserving tools, weapons, armor, food, torches, and 1 reserve stack per sapling type / bonemeal.
      */
     public static int depositGatheredItems(EntityMaid maid, IItemHandler chest) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
+        Set<Item> reservedSaplings = new HashSet<>();
+        boolean reservedBoneMeal = false;
         int movedStacks = 0;
         for (int i = 0; i < maidInv.getSlots(); i++) {
             ItemStack stack = maidInv.getStackInSlot(i);
-            if (stack.isEmpty() || shouldKeepInMaid(stack)) {
+            if (stack.isEmpty() || shouldAlwaysKeepInMaid(stack)) {
                 continue;
+            }
+            if (stack.is(ItemTags.SAPLINGS)) {
+                if (reservedSaplings.add(stack.getItem())) {
+                    continue;
+                }
+            } else if (stack.getItem() == Items.BONE_MEAL) {
+                if (!reservedBoneMeal) {
+                    reservedBoneMeal = true;
+                    continue;
+                }
             }
             ItemStack extracted = maidInv.extractItem(i, stack.getCount(), true);
             if (extracted.isEmpty()) continue;
@@ -144,7 +186,7 @@ public final class MaidChestHelper {
         return movedStacks;
     }
 
-    private static boolean shouldKeepInMaid(ItemStack stack) {
+    private static boolean shouldAlwaysKeepInMaid(ItemStack stack) {
         Item item = stack.getItem();
         return item instanceof DiggerItem
                 || item instanceof SwordItem
@@ -154,8 +196,6 @@ public final class MaidChestHelper {
                 || item instanceof ShieldItem
                 || item instanceof ShearsItem
                 || item.isEdible()
-                || stack.is(ItemTags.SAPLINGS)
-                || item == Items.BONE_MEAL
                 || item == Items.TORCH;
     }
 

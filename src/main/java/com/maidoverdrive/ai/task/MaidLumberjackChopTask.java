@@ -6,6 +6,7 @@ import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
@@ -25,8 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Fells a verified natural vanilla or modded tree top-down and reliably replants
- * matching saplings (including 2x2 trunks like Dark Oak / Mega Spruce / Mega Jungle)
+ * Fells a verified natural vanilla or modded tree top-down (pausing when inventory is full)
+ * and reliably replants matching saplings (including 2x2 trunks like Dark Oak / Mega Spruce / Mega Jungle)
  * at the tree base via direct canSurvive + setBlock.
  */
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
@@ -49,6 +50,13 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
+            // Pause cleanly if backpack is already full (don't blacklist the tree)
+            if (!MaidChestHelper.hasEmptySlot(maid)) {
+                maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                return;
+            }
+
             BlockPos targetPos = tracker.currentBlockPosition().immutable();
             BlockState baseState = level.getBlockState(targetPos);
             List<BlockPos> felledPositions = new ArrayList<>();
@@ -62,6 +70,9 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                 if (profile.isVeinMode()) {
                     List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
                     for (BlockPos logPos : treeLogs) {
+                        if (!MaidChestHelper.hasEmptySlot(maid)) {
+                            break;
+                        }
                         BlockState currentState = level.getBlockState(logPos);
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)
                                 || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {

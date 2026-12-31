@@ -7,6 +7,7 @@ import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
 import net.minecraft.core.BlockPos;
@@ -20,7 +21,8 @@ import java.util.List;
 
 /**
  * Excavates filtered soft blocks (sand, dirt, gravel, clay, soul sand, etc.)
- * safely top-down without digging under the maid's own feet or adjacent to lava.
+ * safely top-down without digging under the maid's own feet or adjacent to lava,
+ * and pauses when the maid's inventory is full.
  */
 public class MaidShovelerDigTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
@@ -41,6 +43,13 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
     @Override
     protected void start(ServerLevel level, EntityMaid maid, long gameTime) {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
+            // Pause cleanly if backpack is already full (don't blacklist the block)
+            if (!MaidChestHelper.hasEmptySlot(maid)) {
+                maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
+                maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                return;
+            }
+
             BlockPos origin = tracker.currentBlockPosition().immutable();
             BlockState state = level.getBlockState(origin);
             boolean brokeAny = false;
@@ -53,6 +62,9 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
                     int maxCluster = MaidOverdriveConfig.MAX_SHOVEL_CLUSTER.get();
                     List<BlockPos> cluster = VeinFinder.findShovelCluster(level, origin, maid.blockPosition(), maxCluster);
                     for (BlockPos blockPos : cluster) {
+                        if (!MaidChestHelper.hasEmptySlot(maid)) {
+                            break;
+                        }
                         BlockState currentState = level.getBlockState(blockPos);
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isShovel)
                                 || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {
