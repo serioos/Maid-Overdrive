@@ -16,9 +16,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Monitors maids that have an active walk target and detects stalls (less than 0.35 blocks
- * of movement over 50 ticks). Clears the stale target, nudges the maid free, and temporarily
- * blacklists the unreachable block so she immediately picks another valid target.
+ * Monitors maids that have an active TARGET_POS and detects both:
+ * 1. Movement stalls while walking to a target (less than 0.35 blocks over 50 ticks).
+ * 2. Orphaned targets where WALK_TARGET already completed/cleared but the maid still
+ *    could not reach or break TARGET_POS (recovers within 20 ticks instead of soft-locking).
+ * Clears the stale target, nudges the maid free, and temporarily blacklists the unreachable block.
  */
 public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
     private static final Map<UUID, Map<BlockPos, Long>> TEMP_BLACKLIST = new ConcurrentHashMap<>();
@@ -29,7 +31,7 @@ public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
 
     public MaidStuckRecoveryBehavior() {
         super(ImmutableMap.of(
-                MemoryModuleType.WALK_TARGET, MemoryStatus.VALUE_PRESENT,
+                MemoryModuleType.WALK_TARGET, MemoryStatus.REGISTERED,
                 InitEntities.TARGET_POS.get(), MemoryStatus.VALUE_PRESENT
         ), 60);
     }
@@ -79,18 +81,21 @@ public class MaidStuckRecoveryBehavior extends Behavior<EntityMaid> {
 
     @Override
     protected boolean canStillUse(ServerLevel level, EntityMaid maid, long gameTime) {
-        return maid.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET) && !maid.isInSittingPose();
+        return maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get()) && !maid.isInSittingPose();
     }
 
     @Override
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
+        boolean hasWalkTarget = maid.getBrain().hasMemoryValue(MemoryModuleType.WALK_TARGET);
         if (maid.position().distanceToSqr(lastPos) < 0.12) {
             stuckTicks++;
-            if (stuckTicks == 25 && maid.onGround()) {
+            if (hasWalkTarget && stuckTicks == 25 && maid.onGround()) {
                 // Gentle hop in case she's snagged on a slab/carpet/step
                 maid.getJumpControl().jump();
             }
-            if (stuckTicks >= 50) {
+            // Recover quickly (20 ticks) if WALK_TARGET already ended without breaking TARGET_POS
+            int threshold = hasWalkTarget ? 50 : 20;
+            if (stuckTicks >= threshold) {
                 maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker ->
                         blacklistBriefly(maid, tracker.currentBlockPosition(), gameTime));
                 maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
