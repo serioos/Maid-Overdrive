@@ -2,7 +2,9 @@ package com.maidoverdrive.item;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
+import com.maidoverdrive.util.BlockFilterHelper;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -32,7 +34,7 @@ import java.util.Optional;
  * - Shift + Right-Click a container (chest/barrel/crate): copies container coordinates.
  * - Shift + Right-Click any other block: copies that block's Registry ID.
  * - Right-Click a Maid you own: applies the copied container as her linked chest OR
- *   toggles the copied block ID inside her task block filter!
+ *   toggles the copied block ID inside her current task's active block filter!
  */
 public class MaidBindingWandItem extends Item {
     private static final String TAG_MODE = "Mode";
@@ -124,17 +126,21 @@ public class MaidBindingWandItem extends Item {
             return InteractionResult.CONSUME;
         } else if (MODE_BLOCK.equals(mode)) {
             String blockId = tag.getString(TAG_BLOCK_ID);
-            List<String> list = new ArrayList<>(current.getEntries());
+            String taskId = BlockFilterHelper.getTaskId(maid);
+            TaskFilterProfile profile = current.getProfile(taskId);
+            List<String> list = new ArrayList<>(profile.getActiveEntries());
             if (list.contains(blockId)) {
                 list.remove(blockId);
-                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withEntries(list));
+                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER,
+                        current.withProfile(taskId, profile.withActiveEntries(list)));
                 player.displayClientMessage(
                         Component.translatable("message.maidoverdrive.wand.block_removed",
                                 blockId, maid.getDisplayName()).withStyle(ChatFormatting.GOLD),
                         true);
             } else {
                 list.add(blockId);
-                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, current.withEntries(list));
+                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER,
+                        current.withProfile(taskId, profile.withActiveEntries(list)));
                 player.displayClientMessage(
                         Component.translatable("message.maidoverdrive.wand.block_added",
                                 blockId, maid.getDisplayName()).withStyle(ChatFormatting.GREEN),

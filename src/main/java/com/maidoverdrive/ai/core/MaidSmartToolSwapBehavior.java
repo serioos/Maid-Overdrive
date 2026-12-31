@@ -56,13 +56,13 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
 
     private Predicate<ItemStack> getRequiredToolMatcher(IMaidTask task) {
         if (task instanceof TaskLumberjack) {
-            return s -> s.getItem() instanceof AxeItem;
+            return MaidToolHelper::isAxe;
         }
         if (task instanceof TaskMiner) {
-            return s -> s.getItem() instanceof PickaxeItem;
+            return MaidToolHelper::isPickaxe;
         }
         if (task instanceof TaskShoveler) {
-            return s -> s.getItem() instanceof ShovelItem;
+            return MaidToolHelper::isShovel;
         }
         return null;
     }

@@ -48,5 +48,8 @@
   "gui.maidoverdrive.picker.selected_only.off": "Selected: ALL",
   "gui.maidoverdrive.picker.done": "Done",
   "gui.maidoverdrive.picker.tooltip.selected": "Selected (Click to remove)",
-  "gui.maidoverdrive.picker.tooltip.unselected": "Click to add to filter"
+  "gui.maidoverdrive.picker.tooltip.unselected": "Click to add to filter",
+  "gui.maidoverdrive.filter.replant.tooltip": "Automatically replant matching saplings after felling a tree",
+  "gui.maidoverdrive.picker.select_all": "Select All",
+  "gui.maidoverdrive.picker.unselect_all": "Unselect All"
 }

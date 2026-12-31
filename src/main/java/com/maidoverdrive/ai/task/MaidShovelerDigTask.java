@@ -4,7 +4,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
-import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
@@ -45,15 +45,15 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
             BlockState state = level.getBlockState(origin);
 
             if (BlockFilterHelper.matchesShovelFilter(maid, state)
-                    && MaidToolHelper.equipBestTool(maid, s -> s.getItem() instanceof ShovelItem)) {
+                    && MaidToolHelper.equipBestTool(maid, MaidToolHelper::isShovel)) {
 
-                BlockFilterData filterData = BlockFilterHelper.getFilterData(maid);
-                if (filterData.isVeinMode()) {
+                TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
+                if (profile.isVeinMode()) {
                     int maxCluster = MaidOverdriveConfig.MAX_SHOVEL_CLUSTER.get();
                     List<BlockPos> cluster = VeinFinder.findShovelCluster(level, origin, maid.blockPosition(), maxCluster);
                     for (BlockPos blockPos : cluster) {
-                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), s -> s.getItem() instanceof ShovelItem)) {
-                            if (!MaidToolHelper.equipBestTool(maid, s -> s.getItem() instanceof ShovelItem)) {
+                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isShovel)) {
+                            if (!MaidToolHelper.equipBestTool(maid, MaidToolHelper::isShovel)) {
                                 break;
                             }
                         }

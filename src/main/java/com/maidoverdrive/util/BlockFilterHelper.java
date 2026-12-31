@@ -2,12 +2,14 @@ package com.maidoverdrive.util;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -15,8 +17,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.List;
 
 /**
- * Evaluates whether a BlockState passes a maid's BlockFilterData.
- * Supports both exact block IDs ("minecraft:oak_log") and block tags ("#forge:ores", "#minecraft:logs").
+ * Evaluates whether a BlockState passes the maid's active task's TaskFilterProfile.
+ * Whitelist and Blacklist lists are kept completely independent per task.
  */
 public final class BlockFilterHelper {
     public static final List<String> PRESET_LUMBERJACK = List.of("#minecraft:logs");
@@ -33,6 +35,10 @@ public final class BlockFilterHelper {
             "minecraft:dirt", "minecraft:soul_sand", "minecraft:soul_soil"
     );
 
+    public static String getTaskId(EntityMaid maid) {
+        return maid.getTask().getUid().toString();
+    }
+
     public static BlockFilterData getFilterData(EntityMaid maid) {
         if (OverdriveTaskDataKeys.BLOCK_FILTER == null) {
             return BlockFilterData.createDefault();
@@ -40,40 +46,71 @@ public final class BlockFilterHelper {
         return maid.getOrCreateData(OverdriveTaskDataKeys.BLOCK_FILTER, BlockFilterData.createDefault());
     }
 
-    public static boolean matchesLogFilter(EntityMaid maid, BlockState state) {
-        BlockFilterData data = getFilterData(maid);
-        if (data.getEntries().isEmpty()) {
-            return state.is(BlockTags.LOGS);
+    public static TaskFilterProfile getProfile(EntityMaid maid) {
+        return getFilterData(maid).getProfile(getTaskId(maid));
+    }
+
+    public static boolean isLogLikeBlock(BlockState state) {
+        if (state.is(BlockTags.LOGS)) {
+            return true;
         }
-        boolean listed = matchesAnyEntry(state, data.getEntries());
-        return data.isWhitelist() ? listed : (state.is(BlockTags.LOGS) && !listed);
+        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (key == null) return false;
+        String path = key.getPath();
+        return path.endsWith("_log") || path.endsWith("_stem") || path.endsWith("_trunk") || path.endsWith("_wood");
+    }
+
+    public static boolean matchesLogFilter(EntityMaid maid, BlockState state) {
+        if (state.isAir() || state.getBlock().defaultDestroyTime() < 0) {
+            return false;
+        }
+        TaskFilterProfile profile = getProfile(maid);
+        List<String> entries = profile.getActiveEntries();
+        if (entries.isEmpty()) {
+            return isLogLikeBlock(state);
+        }
+        boolean listed = matchesAnyEntry(state, entries);
+        return profile.isWhitelist() ? listed : (isLogLikeBlock(state) && !listed);
+    }
+
+    public static boolean isOreLikeBlock(BlockState state) {
+        if (state.is(Tags.Blocks.ORES)) {
+            return true;
+        }
+        ResourceLocation key = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (key == null) return false;
+        String path = key.getPath();
+        return path.endsWith("_ore") || path.contains("_ore_") || path.equals("ancient_debris");
     }
 
     public static boolean matchesMinerFilter(EntityMaid maid, BlockState state) {
         if (state.isAir() || state.getBlock().defaultDestroyTime() < 0) {
             return false;
         }
-        BlockFilterData data = getFilterData(maid);
-        if (data.getEntries().isEmpty()) {
-            return state.is(Tags.Blocks.ORES);
+        TaskFilterProfile profile = getProfile(maid);
+        List<String> entries = profile.getActiveEntries();
+        if (entries.isEmpty()) {
+            return isOreLikeBlock(state);
         }
-        boolean listed = matchesAnyEntry(state, data.getEntries());
-        return data.isWhitelist() ? listed : (state.is(BlockTags.MINEABLE_WITH_PICKAXE) && !listed);
+        boolean listed = matchesAnyEntry(state, entries);
+        return profile.isWhitelist() ? listed
+                : ((state.is(BlockTags.MINEABLE_WITH_PICKAXE) || isOreLikeBlock(state)) && !listed);
     }
 
     public static boolean matchesShovelFilter(EntityMaid maid, BlockState state) {
         if (state.isAir() || !state.is(BlockTags.MINEABLE_WITH_SHOVEL)) {
             return false;
         }
-        BlockFilterData data = getFilterData(maid);
-        if (data.getEntries().isEmpty()) {
+        TaskFilterProfile profile = getProfile(maid);
+        List<String> entries = profile.getActiveEntries();
+        if (entries.isEmpty()) {
             return state.is(BlockTags.SAND)
                     || state.is(Tags.Blocks.GRAVEL)
                     || state.is(BlockTags.DIRT)
-                    || state.getBlock() == net.minecraft.world.level.block.Blocks.CLAY;
+                    || state.getBlock() == Blocks.CLAY;
         }
-        boolean listed = matchesAnyEntry(state, data.getEntries());
-        return data.isWhitelist() ? listed : !listed;
+        boolean listed = matchesAnyEntry(state, entries);
+        return profile.isWhitelist() ? listed : !listed;
     }
 
     public static boolean matchesAnyEntry(BlockState state, List<String> entries) {

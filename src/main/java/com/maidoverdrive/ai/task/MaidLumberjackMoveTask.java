@@ -4,12 +4,10 @@ import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToB
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
-import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.state.BlockState;
 
 public class MaidLumberjackMoveTask extends MaidMoveToBlockTask {
     public MaidLumberjackMoveTask(float movementSpeed) {
@@ -31,10 +29,6 @@ public class MaidLumberjackMoveTask extends MaidMoveToBlockTask {
         if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, pos, worldIn.getGameTime())) {
             return false;
         }
-        BlockState state = worldIn.getBlockState(pos);
-        if (!BlockFilterHelper.matchesLogFilter(maid, state)) {
-            return false;
-        }
-        return TreeDetector.isNaturalTreeBase(worldIn, pos);
+        return TreeDetector.isNaturalTreeBase(worldIn, maid, pos);
     }
 }

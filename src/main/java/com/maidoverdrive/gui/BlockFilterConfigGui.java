@@ -2,6 +2,7 @@ package com.maidoverdrive.gui;
 
 import com.github.tartaricacid.touhoulittlemaid.client.gui.entity.maid.task.MaidTaskConfigGui;
 import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.network.OverdriveNetwork;
 import com.maidoverdrive.network.SyncBlockFilterPacket;
 import com.maidoverdrive.task.TaskLumberjack;
@@ -12,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 
@@ -21,7 +23,8 @@ import java.util.Optional;
 
 /**
  * Interactive Task Config GUI integrated directly into Touhou Little Maid's native Maid Screen.
- * Supports manual Block ID/#tag entry, a visual Block Picker window, presets, toggles, and chest unlinking.
+ * Keeps block lists completely separate per task and between Whitelist/Blacklist modes,
+ * with a dedicated Replant Saplings toggle on Lumberjack.
  */
 public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigContainer> {
     private static final int ROWS_PER_PAGE = 4;
@@ -35,57 +38,87 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         this.localData = BlockFilterHelper.getFilterData(this.maid);
     }
 
+    private String taskId() {
+        return BlockFilterHelper.getTaskId(this.maid);
+    }
+
+    private TaskFilterProfile currentProfile() {
+        return this.localData.getProfile(taskId());
+    }
+
     @Override
     protected void initAdditionWidgets() {
         super.initAdditionWidgets();
         this.localData = BlockFilterHelper.getFilterData(this.maid);
+        TaskFilterProfile profile = currentProfile();
+        boolean isLumberjack = this.maid.getTask() instanceof TaskLumberjack;
 
         int startX = this.leftPos + 86;
         int startY = this.topPos + 28;
 
         // Row 1: Whitelist/Blacklist + Vein/Tree toggle
         this.addRenderableWidget(Button.builder(
-                Component.translatable(localData.isWhitelist()
+                Component.translatable(profile.isWhitelist()
                         ? "gui.maidoverdrive.filter.mode.whitelist"
                         : "gui.maidoverdrive.filter.mode.blacklist"),
                 btn -> {
-                    localData = localData.withWhitelist(!localData.isWhitelist());
+                    localData = localData.withProfile(taskId(), profile.withWhitelist(!profile.isWhitelist()));
+                    page = 0;
                     syncAndRebuild();
                 }).bounds(startX, startY, 80, 16).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.translatable(localData.isVeinMode()
+                Component.translatable(profile.isVeinMode()
                         ? "gui.maidoverdrive.filter.vein.on"
                         : "gui.maidoverdrive.filter.vein.off"),
                 btn -> {
-                    localData = localData.withVeinMode(!localData.isVeinMode());
+                    localData = localData.withProfile(taskId(), profile.withVeinMode(!profile.isVeinMode()));
                     syncAndRebuild();
                 }).bounds(startX + 83, startY, 78, 16).build());
 
-        // Row 2: Replant toggle + Preset + Clear
-        this.addRenderableWidget(Button.builder(
-                Component.translatable(localData.isAutoReplant()
-                        ? "gui.maidoverdrive.filter.replant.on"
-                        : "gui.maidoverdrive.filter.replant.off"),
-                btn -> {
-                    localData = localData.withAutoReplant(!localData.isAutoReplant());
-                    syncAndRebuild();
-                }).bounds(startX, startY + 18, 66, 16).build());
+        // Row 2: Dedicated Replant Saplings toggle (Lumberjack) + Preset + Clear
+        if (isLumberjack) {
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable(profile.isAutoReplant()
+                            ? "gui.maidoverdrive.filter.replant.on"
+                            : "gui.maidoverdrive.filter.replant.off"),
+                    btn -> {
+                        localData = localData.withProfile(taskId(), profile.withAutoReplant(!profile.isAutoReplant()));
+                        syncAndRebuild();
+                    })
+                    .tooltip(Tooltip.create(Component.translatable("gui.maidoverdrive.filter.replant.tooltip")))
+                    .bounds(startX, startY + 18, 68, 16).build());
 
-        this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.maidoverdrive.filter.preset"),
-                btn -> {
-                    applyTaskPreset();
-                    syncAndRebuild();
-                }).bounds(startX + 68, startY + 18, 46, 16).build());
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.preset"),
+                    btn -> {
+                        applyTaskPreset();
+                        syncAndRebuild();
+                    }).bounds(startX + 70, startY + 18, 45, 16).build());
 
-        this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.maidoverdrive.filter.clear"),
-                btn -> {
-                    localData = localData.withEntries(List.of());
-                    page = 0;
-                    syncAndRebuild();
-                }).bounds(startX + 116, startY + 18, 45, 16).build());
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.clear"),
+                    btn -> {
+                        localData = localData.withProfile(taskId(), profile.withActiveEntries(List.of()));
+                        page = 0;
+                        syncAndRebuild();
+                    }).bounds(startX + 117, startY + 18, 44, 16).build());
+        } else {
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.preset"),
+                    btn -> {
+                        applyTaskPreset();
+                        syncAndRebuild();
+                    }).bounds(startX, startY + 18, 80, 16).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.maidoverdrive.filter.clear"),
+                    btn -> {
+                        localData = localData.withProfile(taskId(), profile.withActiveEntries(List.of()));
+                        page = 0;
+                        syncAndRebuild();
+                    }).bounds(startX + 83, startY + 18, 78, 16).build());
+        }
 
         // Row 3: Manual Input EditBox + Add button + Visual Pick button
         this.inputBox = new EditBox(this.font, startX, startY + 38, 92, 16, Component.literal("Block ID or #tag"));
@@ -110,8 +143,8 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         }
                 ))).bounds(startX + 128, startY + 38, 33, 16).build());
 
-        // Row 4..7: Paginated block entries with delete buttons
-        List<String> entries = localData.getEntries();
+        // Row 4..7: Paginated active block entries with delete buttons
+        List<String> entries = profile.getActiveEntries();
         int maxPage = Math.max(0, (entries.size() - 1) / ROWS_PER_PAGE);
         if (page > maxPage) page = maxPage;
 
@@ -122,9 +155,10 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             if (idx >= entries.size()) break;
             final String entry = entries.get(idx);
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
-                List<String> next = new ArrayList<>(localData.getEntries());
+                TaskFilterProfile p = currentProfile();
+                List<String> next = new ArrayList<>(p.getActiveEntries());
                 next.remove(entry);
-                localData = localData.withEntries(next);
+                localData = localData.withProfile(taskId(), p.withActiveEntries(next));
                 syncAndRebuild();
             }).bounds(startX + 145, listY + i * 14, 16, 12).build());
         }
@@ -163,7 +197,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         int startX = this.leftPos + 86;
         int listY = this.topPos + 28 + 58;
 
-        List<String> entries = localData.getEntries();
+        List<String> entries = currentProfile().getActiveEntries();
         int startIndex = page * ROWS_PER_PAGE;
         for (int i = 0; i < ROWS_PER_PAGE; i++) {
             int idx = startIndex + i;
@@ -186,7 +220,7 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (this.inputBox != null && this.inputBox.isFocused()) {
-            if (keyCode == 257 || keyCode == 335) { // Enter
+            if (keyCode == 257 || keyCode == 335) {
                 addFromInput();
                 return true;
             }
@@ -207,25 +241,28 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
         if (!text.contains(":") && !text.startsWith("#")) {
             text = "minecraft:" + text;
         }
-        List<String> next = new ArrayList<>(localData.getEntries());
+        TaskFilterProfile profile = currentProfile();
+        List<String> next = new ArrayList<>(profile.getActiveEntries());
         if (!next.contains(text)) {
             next.add(text);
-            localData = localData.withEntries(next);
+            localData = localData.withProfile(taskId(), profile.withActiveEntries(next));
             this.inputBox.setValue("");
             syncAndRebuild();
         }
     }
 
     private void applyTaskPreset() {
+        List<String> preset;
         if (this.maid.getTask() instanceof TaskLumberjack) {
-            localData = localData.withEntries(BlockFilterHelper.PRESET_LUMBERJACK);
+            preset = BlockFilterHelper.PRESET_LUMBERJACK;
         } else if (this.maid.getTask() instanceof TaskMiner) {
-            localData = localData.withEntries(BlockFilterHelper.PRESET_MINER_VALUABLE);
+            preset = BlockFilterHelper.PRESET_MINER_VALUABLE;
         } else if (this.maid.getTask() instanceof TaskShoveler) {
-            localData = localData.withEntries(BlockFilterHelper.PRESET_SHOVELER);
+            preset = BlockFilterHelper.PRESET_SHOVELER;
         } else {
-            localData = localData.withEntries(BlockFilterHelper.PRESET_MINER_ORES);
+            preset = BlockFilterHelper.PRESET_MINER_ORES;
         }
+        localData = localData.withProfile(taskId(), currentProfile().withActiveEntries(preset));
         page = 0;
     }
 

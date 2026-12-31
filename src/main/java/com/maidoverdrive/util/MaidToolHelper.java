@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.common.ToolActions;
 import net.minecraftforge.items.IItemHandler;
 
 import java.util.function.Predicate;
@@ -32,16 +33,28 @@ public final class MaidToolHelper {
         return true;
     }
 
+    public static boolean isAxe(ItemStack stack) {
+        return stack.getItem() instanceof AxeItem || stack.canPerformAction(ToolActions.AXE_DIG);
+    }
+
+    public static boolean isPickaxe(ItemStack stack) {
+        return stack.getItem() instanceof PickaxeItem || stack.canPerformAction(ToolActions.PICKAXE_DIG);
+    }
+
+    public static boolean isShovel(ItemStack stack) {
+        return stack.getItem() instanceof ShovelItem || stack.canPerformAction(ToolActions.SHOVEL_DIG);
+    }
+
     public static boolean hasUsableAxe(EntityMaid maid) {
-        return hasUsableTool(maid, s -> s.getItem() instanceof AxeItem);
+        return hasUsableTool(maid, MaidToolHelper::isAxe);
     }
 
     public static boolean hasUsablePickaxe(EntityMaid maid) {
-        return hasUsableTool(maid, s -> s.getItem() instanceof PickaxeItem);
+        return hasUsableTool(maid, MaidToolHelper::isPickaxe);
     }
 
     public static boolean hasUsableShovel(EntityMaid maid) {
-        return hasUsableTool(maid, s -> s.getItem() instanceof ShovelItem);
+        return hasUsableTool(maid, MaidToolHelper::isShovel);
     }
 
     public static boolean hasUsableTool(EntityMaid maid, Predicate<ItemStack> matcher) {

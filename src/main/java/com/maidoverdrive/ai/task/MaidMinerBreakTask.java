@@ -4,7 +4,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
-import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.VeinFinder;
@@ -44,15 +44,15 @@ public class MaidMinerBreakTask extends Behavior<EntityMaid> {
             BlockState state = level.getBlockState(origin);
 
             if (BlockFilterHelper.matchesMinerFilter(maid, state)
-                    && MaidToolHelper.equipBestTool(maid, s -> s.getItem() instanceof PickaxeItem)) {
+                    && MaidToolHelper.equipBestTool(maid, MaidToolHelper::isPickaxe)) {
 
-                BlockFilterData filterData = BlockFilterHelper.getFilterData(maid);
-                if (filterData.isVeinMode()) {
+                TaskFilterProfile profile = BlockFilterHelper.getProfile(maid);
+                if (profile.isVeinMode()) {
                     int maxBlocks = MaidOverdriveConfig.MAX_VEIN_BLOCKS.get();
                     List<BlockPos> vein = VeinFinder.findVein(level, origin, maxBlocks, true);
                     for (BlockPos blockPos : vein) {
-                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), s -> s.getItem() instanceof PickaxeItem)) {
-                            if (!MaidToolHelper.equipBestTool(maid, s -> s.getItem() instanceof PickaxeItem)) {
+                        if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isPickaxe)) {
+                            if (!MaidToolHelper.equipBestTool(maid, MaidToolHelper::isPickaxe)) {
                                 break;
                             }
                         }
