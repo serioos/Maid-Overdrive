@@ -13,7 +13,6 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.ai.behavior.BehaviorControl;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraftforge.items.IItemHandler;
 import org.jetbrains.annotations.Nullable;
 
@@ -55,7 +54,7 @@ public class TaskComposter extends AbstractFilterableTask {
             IItemHandler inv = m.getAvailableBackpackInv();
             for (int i = 0; i < inv.getSlots(); i++) {
                 ItemStack s = inv.getStackInSlot(i);
-                if (!s.isEmpty() && ComposterBlock.COMPOSTABLES.containsKey(s.getItem())) {
+                if (!s.isEmpty() && MaidComposterTask.isSafeCompostable(s)) {
                     return true;
                 }
             }

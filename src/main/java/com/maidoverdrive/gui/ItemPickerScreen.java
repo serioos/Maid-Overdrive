@@ -44,7 +44,7 @@ public class ItemPickerScreen extends Screen {
         CHEST_FILTER
     }
 
-    private record ItemOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
+    private record ItemOption(String id, String displayName, String sortKey, String searchText, ItemStack icon, boolean priority) {}
 
     private static final Map<PickerMode, List<ItemOption>> OPTION_CACHE = new EnumMap<>(PickerMode.class);
 
@@ -127,30 +127,34 @@ public class ItemPickerScreen extends Screen {
                     String idStr = key.toString();
                     if (!seen.add(idStr)) continue;
                     String name = out.getHoverName().getString();
-                    String search = (name + " " + idStr).toLowerCase(Locale.ROOT);
-                    options.add(new ItemOption(idStr, name, search, out.copy(), false));
+                    String sortKey = name.toLowerCase(Locale.ROOT);
+                    String search = sortKey + " " + idStr.toLowerCase(Locale.ROOT);
+                    options.add(new ItemOption(idStr, name, sortKey, search, out.copyWithCount(1), false));
                 }
             }
-            options.sort(Comparator.comparing(ItemOption::displayName, String.CASE_INSENSITIVE_ORDER));
+            options.sort(Comparator.comparing(ItemOption::sortKey));
             return List.copyOf(options);
         }
 
-        for (Map.Entry<ResourceKey<Item>, Item> entry : ForgeRegistries.ITEMS.getEntries()) {
+        Set<Map.Entry<ResourceKey<Item>, Item>> entries = ForgeRegistries.ITEMS.getEntries();
+        options = new ArrayList<>(entries.size());
+        for (Map.Entry<ResourceKey<Item>, Item> entry : entries) {
             Item item = entry.getValue();
             if (item == Items.AIR) continue;
             String idStr = entry.getKey().location().toString();
             ItemStack icon = new ItemStack(item);
             String name = icon.getHoverName().getString();
-            String search = (name + " " + idStr).toLowerCase(Locale.ROOT);
+            String sortKey = name.toLowerCase(Locale.ROOT);
+            String search = sortKey + " " + idStr.toLowerCase(Locale.ROOT);
             boolean priority = (mode == PickerMode.TRADER_ITEMS) && COMMON_TRADER_ITEMS.contains(idStr);
-            options.add(new ItemOption(idStr, name, search, icon, priority));
+            options.add(new ItemOption(idStr, name, sortKey, search, icon, priority));
         }
 
         options.sort((a, b) -> {
             if (a.priority() != b.priority()) {
                 return a.priority() ? -1 : 1;
             }
-            return a.displayName().compareToIgnoreCase(b.displayName());
+            return a.sortKey().compareTo(b.sortKey());
         });
         return List.copyOf(options);
     }
@@ -202,12 +206,12 @@ public class ItemPickerScreen extends Screen {
                     page++;
                     updateButtons();
                 }
-            }).bounds(this.panelX + 72, footerY, 20, 18).build());
+            }).bounds(this.panelX + 70, footerY, 20, 18).build());
 
             this.selectAllBtn = this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.picker.select_all"),
                     btn -> toggleSelectAll())
-                    .bounds(this.panelX + 96, footerY, 64, 18).build());
+                    .bounds(this.panelX + 92, footerY, 70, 18).build());
 
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.filter.clear"),
@@ -217,12 +221,12 @@ public class ItemPickerScreen extends Screen {
                             dirty = true;
                             refreshFiltered();
                         }
-                    }).bounds(this.panelX + 162, footerY, 34, 18).build());
+                    }).bounds(this.panelX + 164, footerY, 34, 18).build());
 
             this.addRenderableWidget(Button.builder(
                     Component.translatable("gui.maidoverdrive.picker.done"),
                     btn -> this.onClose())
-                    .bounds(this.panelX + 198, footerY, 46, 18).build());
+                    .bounds(this.panelX + 200, footerY, 44, 18).build());
         } else {
             this.selectAllBtn = null;
             this.prevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
@@ -341,7 +345,7 @@ public class ItemPickerScreen extends Screen {
         int totalPages = Math.max(1, (filtered.size() + PER_PAGE - 1) / PER_PAGE);
         String pageLabel = (page + 1) + "/" + totalPages;
         int labelW = this.font.width(pageLabel);
-        int pageCenterX = (mode == PickerMode.CHEST_FILTER) ? (panelX + 52) : (panelX + 54);
+        int pageCenterX = (mode == PickerMode.CHEST_FILTER) ? (panelX + 51) : (panelX + 54);
         graphics.drawString(this.font, pageLabel, pageCenterX - labelW / 2, panelY + PANEL_H - 21, 0xFFCCCCCC, false);
 
         super.render(graphics, mouseX, mouseY, partialTick);

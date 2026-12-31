@@ -1,6 +1,7 @@
 package com.maidoverdrive.network;
 
 import com.maidoverdrive.data.ChestFilterSavedData;
+import com.maidoverdrive.item.MaidBindingWandItem;
 import com.maidoverdrive.util.MaidChestHelper;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.ChatFormatting;
@@ -10,7 +11,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -64,13 +67,18 @@ public class SyncChestFilterPacket {
             if (sender == null || !(sender.level() instanceof ServerLevel serverLevel)) {
                 return;
             }
+            boolean holdingWand = sender.getMainHandItem().getItem() instanceof MaidBindingWandItem
+                    || sender.getOffhandItem().getItem() instanceof MaidBindingWandItem;
+            if (!holdingWand) {
+                return;
+            }
             if (!serverLevel.isLoaded(msg.chestPos)) {
                 return;
             }
-            if (sender.blockPosition().distSqr(msg.chestPos) > MAX_EDIT_DISTANCE_SQ) {
+            if (sender.getEyePosition().distanceToSqr(Vec3.atCenterOf(msg.chestPos)) > MAX_EDIT_DISTANCE_SQ) {
                 return;
             }
-            if (!MaidChestHelper.isStorageContainer(serverLevel.getBlockEntity(msg.chestPos))) {
+            if (!MaidChestHelper.canPlayerAccessContainer(sender, serverLevel, msg.chestPos)) {
                 return;
             }
 
@@ -78,8 +86,10 @@ public class SyncChestFilterPacket {
             for (String raw : msg.filterItems) {
                 if (raw == null) continue;
                 String id = raw.trim().toLowerCase(Locale.ROOT);
-                if (!id.isEmpty() && ResourceLocation.tryParse(id) != null) {
-                    sanitized.add(id);
+                if (id.isEmpty()) continue;
+                ResourceLocation rl = ResourceLocation.tryParse(id);
+                if (rl != null && ForgeRegistries.ITEMS.containsKey(rl)) {
+                    sanitized.add(rl.toString());
                 }
             }
 

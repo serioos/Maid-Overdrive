@@ -2,6 +2,7 @@ package com.maidoverdrive.mixin;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.task.TaskChef;
 import com.maidoverdrive.util.BlockFilterHelper;
 import net.minecraft.core.BlockPos;
@@ -48,7 +49,8 @@ public abstract class MixinCampfireBlockEntity {
         }
 
         BlockPos campfirePos = BlockPos.containing(x, y, z);
-        AABB searchBox = new AABB(x - 24.0D, y - 8.0D, z - 24.0D, x + 25.0D, y + 9.0D, z + 25.0D);
+        double maxR = BlockFilterData.MAX_WORK_RADIUS;
+        AABB searchBox = new AABB(x - maxR, y - 8.0D, z - maxR, x + maxR + 1.0D, y + 9.0D, z + maxR + 1.0D);
         List<EntityMaid> chefs = level.getEntitiesOfClass(EntityMaid.class, searchBox,
                 maid -> maid.isAlive()
                         && !maid.isInSittingPose()
@@ -58,7 +60,7 @@ public abstract class MixinCampfireBlockEntity {
             return;
         }
 
-        chefs.sort(Comparator.comparingDouble(m -> m.distanceToSqr(x + 0.5D, y + 0.5D, z + 0.5D)));
+        chefs.sort(Comparator.comparingDouble(m -> m.distanceToSqr(x, y, z)));
         ItemStack remaining = cooked.copy();
         for (EntityMaid chef : chefs) {
             remaining = ItemHandlerHelper.insertItemStacked(chef.getAvailableBackpackInv(), remaining, false);

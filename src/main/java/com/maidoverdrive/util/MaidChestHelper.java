@@ -6,13 +6,17 @@ import com.maidoverdrive.data.BlockFilterData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.*;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
 import net.minecraft.world.level.block.entity.CampfireBlockEntity;
+import javax.annotation.Nullable;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -44,6 +48,26 @@ public final class MaidChestHelper {
         return be.getCapability(ForgeCapabilities.ITEM_HANDLER).isPresent();
     }
 
+    /**
+     * Checks whether a player is allowed to open/modify a container (respecting vanilla lockKey).
+     */
+    public static boolean canPlayerAccessContainer(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        if (player == null || level == null || pos == null || !level.isLoaded(pos)) {
+            return false;
+        }
+        if (!level.mayInteract(player, pos)) {
+            return false;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (!isStorageContainer(be)) {
+            return false;
+        }
+        if (be instanceof BaseContainerBlockEntity locked && !locked.canOpen(player)) {
+            return false;
+        }
+        return true;
+    }
+
     public static Optional<BlockPos> findLinkedOrNearestChest(ServerLevel level, EntityMaid maid, int radius) {
         BlockFilterData data = BlockFilterHelper.getFilterData(maid);
         if (data.getLinkedChest().isPresent()) {
@@ -68,7 +92,6 @@ public final class MaidChestHelper {
                 LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) continue;
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
-                    if (!isStorageContainer(be)) continue;
                     BlockPos pos = be.getBlockPos();
                     if (Math.abs(pos.getX() - center.getX()) > radius
                             || Math.abs(pos.getZ() - center.getZ()) > radius
@@ -76,10 +99,12 @@ public final class MaidChestHelper {
                         continue;
                     }
                     double d = pos.distSqr(maidPos);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        best = pos.immutable();
+                    if (d >= bestDist) {
+                        continue;
                     }
+                    if (!isStorageContainer(be)) continue;
+                    bestDist = d;
+                    best = pos.immutable();
                 }
             }
         }
@@ -101,7 +126,7 @@ public final class MaidChestHelper {
      * If pos is half of a vanilla double chest, returns the other half's BlockPos so we don't
      * treat the partner half as a separate adjacent chest.
      */
-    public static Optional<BlockPos> getDoubleChestPartner(ServerLevel level, BlockPos pos) {
+    public static Optional<BlockPos> getDoubleChestPartner(Level level, BlockPos pos) {
         if (pos == null || !level.isLoaded(pos)) {
             return Optional.empty();
         }
@@ -167,6 +192,11 @@ public final class MaidChestHelper {
      * Resolves the ordered list of deposit chests (pos + IItemHandler) once to avoid duplicate capability lookups.
      */
     public static List<ResolvedChest> getDepositChests(ServerLevel level, EntityMaid maid, BlockPos primaryPos) {
+        return getDepositChests(level, maid, primaryPos, null);
+    }
+
+    public static List<ResolvedChest> getDepositChests(ServerLevel level, EntityMaid maid, BlockPos primaryPos,
+                                                       @Nullable BlockPos excludePos) {
         List<ResolvedChest> result = new ArrayList<>(4);
         Set<BlockPos> seen = new HashSet<>();
         if (primaryPos != null && level.isLoaded(primaryPos)) {
@@ -177,6 +207,11 @@ public final class MaidChestHelper {
                 seen.add(imm);
                 getDoubleChestPartner(level, imm).ifPresent(p -> seen.add(p.immutable()));
             }
+        }
+        if (excludePos != null && !seen.contains(excludePos)) {
+            BlockPos exImm = excludePos.immutable();
+            seen.add(exImm);
+            getDoubleChestPartner(level, exImm).ifPresent(p -> seen.add(p.immutable()));
         }
 
         BlockFilterData data = BlockFilterHelper.getFilterData(maid);
@@ -224,11 +259,16 @@ public final class MaidChestHelper {
      * adjacent chests when multi-chest overflow is enabled. Returns any remaining uninserted stack.
      */
     public static ItemStack insertWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest, ItemStack stack) {
+        return insertWithOverflow(level, maid, primaryChest, stack, null);
+    }
+
+    public static ItemStack insertWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                               ItemStack stack, @Nullable BlockPos excludePos) {
         if (stack.isEmpty()) {
             return ItemStack.EMPTY;
         }
         ItemStack remaining = stack.copy();
-        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest, excludePos)) {
             remaining = ItemHandlerHelper.insertItemStacked(rc.handler(), remaining, false);
             if (remaining.isEmpty()) {
                 return ItemStack.EMPTY;
@@ -241,8 +281,13 @@ public final class MaidChestHelper {
      * Checks whether at least one item from stack can fit into primaryChest or any of its overflow chests.
      */
     public static boolean canInsertAtLeastOneWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest, ItemStack stack) {
+        return canInsertAtLeastOneWithOverflow(level, maid, primaryChest, stack, null);
+    }
+
+    public static boolean canInsertAtLeastOneWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest,
+                                                          ItemStack stack, @Nullable BlockPos excludePos) {
         if (stack.isEmpty()) return false;
-        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
+        for (ResolvedChest rc : getDepositChests(level, maid, primaryChest, excludePos)) {
             ItemStack remainder = ItemHandlerHelper.insertItemStacked(rc.handler(), stack.copy(), true);
             if (remainder.getCount() < stack.getCount()) {
                 return true;
@@ -309,10 +354,15 @@ public final class MaidChestHelper {
      * preserving tools, weapons, armor, food, torches, and 1 reserve stack per sapling type / bonemeal.
      */
     public static int depositGatheredItems(EntityMaid maid, IItemHandler chest) {
+        return depositGatheredItemsInternal(maid, chest, null);
+    }
+
+    private static int depositGatheredItemsInternal(EntityMaid maid, IItemHandler chest, @Nullable boolean[] anyRemainingOut) {
         IItemHandler maidInv = maid.getAvailableBackpackInv();
         Set<Item> reservedSaplings = new HashSet<>();
         boolean[] reservedBoneMeal = {false};
         int movedStacks = 0;
+        boolean anyRemaining = false;
         for (int i = 0; i < maidInv.getSlots(); i++) {
             ItemStack stack = maidInv.getStackInSlot(i);
             if (!isSlotDepositable(stack, reservedSaplings, reservedBoneMeal)) {
@@ -327,6 +377,12 @@ public final class MaidChestHelper {
                 maidInv.extractItem(i, inserted, false);
                 movedStacks++;
             }
+            if (!remainder.isEmpty()) {
+                anyRemaining = true;
+            }
+        }
+        if (anyRemainingOut != null) {
+            anyRemainingOut[0] = anyRemaining;
         }
         return movedStacks;
     }
@@ -354,9 +410,11 @@ public final class MaidChestHelper {
      */
     public static int depositGatheredItemsWithOverflow(ServerLevel level, EntityMaid maid, BlockPos primaryChest) {
         int totalMoved = 0;
+        boolean[] anyRemaining = {false};
         for (ResolvedChest rc : getDepositChests(level, maid, primaryChest)) {
-            totalMoved += depositGatheredItems(maid, rc.handler());
-            if (!hasDepositableItems(maid)) {
+            anyRemaining[0] = false;
+            totalMoved += depositGatheredItemsInternal(maid, rc.handler(), anyRemaining);
+            if (!anyRemaining[0]) {
                 break;
             }
         }

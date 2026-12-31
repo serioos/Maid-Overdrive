@@ -44,6 +44,9 @@ public final class ChestFilterEvents {
 
         if (!level.isClientSide && level instanceof ServerLevel serverLevel
                 && event.getEntity() instanceof ServerPlayer serverPlayer) {
+            if (!MaidChestHelper.canPlayerAccessContainer(serverPlayer, serverLevel, pos)) {
+                return;
+            }
             BlockPos canonical = ChestFilterSavedData.canonicalPos(serverLevel, pos);
             List<String> currentFilter = ChestFilterSavedData.get(serverLevel).getFilter(serverLevel, canonical);
             OverdriveNetwork.CHANNEL.send(

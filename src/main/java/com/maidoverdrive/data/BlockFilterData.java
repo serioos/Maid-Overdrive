@@ -183,14 +183,24 @@ public class BlockFilterData {
             Optional<BlockPos> corner2,
             int tunnelDirection,
             boolean bridgeHazards,
-            boolean quarryMode
+            boolean quarryMode,
+            Optional<BlockPos> tunnelOrigin
     ) {
+        public StripMinerConfig(Optional<BlockPos> corner1,
+                                Optional<BlockPos> corner2,
+                                int tunnelDirection,
+                                boolean bridgeHazards,
+                                boolean quarryMode) {
+            this(corner1, corner2, tunnelDirection, bridgeHazards, quarryMode, Optional.empty());
+        }
+
         public static final Codec<StripMinerConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 BlockPos.CODEC.optionalFieldOf("corner1").forGetter(StripMinerConfig::corner1),
                 BlockPos.CODEC.optionalFieldOf("corner2").forGetter(StripMinerConfig::corner2),
                 Codec.INT.optionalFieldOf("tunnel_direction", 0).forGetter(StripMinerConfig::tunnelDirection),
                 Codec.BOOL.optionalFieldOf("bridge_hazards", true).forGetter(StripMinerConfig::bridgeHazards),
-                Codec.BOOL.optionalFieldOf("quarry_mode", false).forGetter(StripMinerConfig::quarryMode)
+                Codec.BOOL.optionalFieldOf("quarry_mode", false).forGetter(StripMinerConfig::quarryMode),
+                BlockPos.CODEC.optionalFieldOf("tunnel_origin").forGetter(StripMinerConfig::tunnelOrigin)
         ).apply(instance, StripMinerConfig::new));
 
         public static StripMinerConfig createDefault() {
@@ -198,7 +208,7 @@ public class BlockFilterData {
             try {
                 bridge = MaidOverdriveConfig.STRIP_MINER_DEFAULT_BRIDGE.get();
             } catch (IllegalStateException ignored) {}
-            return new StripMinerConfig(Optional.empty(), Optional.empty(), 0, bridge, false);
+            return new StripMinerConfig(Optional.empty(), Optional.empty(), 0, bridge, false, Optional.empty());
         }
 
         public boolean hasMarkedArea() {
@@ -206,20 +216,25 @@ public class BlockFilterData {
         }
 
         public StripMinerConfig withCorners(Optional<BlockPos> c1, Optional<BlockPos> c2) {
-            boolean qm = c1.isPresent() && c2.isPresent() ? true : quarryMode;
-            return new StripMinerConfig(c1, c2, tunnelDirection, bridgeHazards, qm);
+            boolean qm = c1.isPresent() && c2.isPresent();
+            return new StripMinerConfig(c1, c2, tunnelDirection, bridgeHazards, qm, Optional.empty());
         }
 
         public StripMinerConfig withTunnelDirection(int dir) {
-            return new StripMinerConfig(corner1, corner2, Math.floorMod(dir, 4), bridgeHazards, quarryMode);
+            return new StripMinerConfig(corner1, corner2, Math.floorMod(dir, 4), bridgeHazards, quarryMode, Optional.empty());
         }
 
         public StripMinerConfig withBridgeHazards(boolean bridge) {
-            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridge, quarryMode);
+            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridge, quarryMode, tunnelOrigin);
         }
 
         public StripMinerConfig withQuarryMode(boolean quarry) {
-            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridgeHazards, quarry);
+            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridgeHazards, quarry, Optional.empty());
+        }
+
+        public StripMinerConfig withTunnelOrigin(Optional<BlockPos> origin) {
+            return new StripMinerConfig(corner1, corner2, tunnelDirection, bridgeHazards, quarryMode,
+                    origin != null ? origin : Optional.empty());
         }
     }
 
@@ -303,17 +318,22 @@ public class BlockFilterData {
             Codec.INT.optionalFieldOf("work_radius", 0).forGetter(BlockFilterData::getWorkRadius),
             BlockPos.CODEC.optionalFieldOf("overflow_chest").forGetter(BlockFilterData::getOverflowChest),
             Codec.BOOL.optionalFieldOf("use_adjacent_overflow", true).forGetter(BlockFilterData::isUseAdjacentOverflow),
-            StripMinerConfig.CODEC.optionalFieldOf("strip_miner", StripMinerConfig.createDefault())
-                    .forGetter(BlockFilterData::getStripMinerConfig),
-            RancherConfig.CODEC.optionalFieldOf("rancher", RancherConfig.createDefault())
-                    .forGetter(BlockFilterData::getRancherConfig),
+            StripMinerConfig.CODEC.optionalFieldOf("strip_miner")
+                    .forGetter(d -> Optional.ofNullable(d.getStripMinerConfig())),
+            RancherConfig.CODEC.optionalFieldOf("rancher")
+                    .forGetter(d -> Optional.ofNullable(d.getRancherConfig())),
             SorterOutputEntry.CODEC.listOf().optionalFieldOf("sorter_outputs", List.of())
                     .forGetter(BlockFilterData::getSorterOutputs),
             Codec.STRING.listOf().optionalFieldOf("crafter_recipes", List.of())
                     .forGetter(BlockFilterData::getCrafterRecipes),
             Codec.STRING.listOf().optionalFieldOf("trader_targets", List.of())
                     .forGetter(BlockFilterData::getTraderTargets)
-    ).apply(instance, BlockFilterData::new));
+    ).apply(instance, (profiles, linkedChest, autoDeposit, workRadius, overflowChest, useAdjacentOverflow,
+                       stripMinerOpt, rancherOpt, sorterOutputs, crafterRecipes, traderTargets) ->
+            new BlockFilterData(profiles, linkedChest, autoDeposit, workRadius, overflowChest, useAdjacentOverflow,
+                    stripMinerOpt.orElseGet(StripMinerConfig::createDefault),
+                    rancherOpt.orElseGet(RancherConfig::createDefault),
+                    sorterOutputs, crafterRecipes, traderTargets)));
 
     private final Map<String, TaskFilterProfile> profiles;
     private final Optional<BlockPos> linkedChest;

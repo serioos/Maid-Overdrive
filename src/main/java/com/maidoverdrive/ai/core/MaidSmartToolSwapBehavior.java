@@ -23,6 +23,7 @@ import net.minecraft.world.entity.ai.behavior.BehaviorUtils;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.memory.MemoryStatus;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -36,6 +37,9 @@ import java.util.function.Predicate;
 public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
     private int cooldown = 0;
     private int upgradeCheckCooldown = 0;
+    private int chestBackoff = 0;
+    private int stallTicks = 0;
+    private Vec3 lastPos = null;
     private BlockPos restockChestPos = null;
 
     public MaidSmartToolSwapBehavior() {
@@ -87,7 +91,9 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
         }
 
         // Case 2: No usable tool in inventory -> check linked/nearby chest for a fresh replacement
-        if (MaidOverdriveConfig.ENABLE_TOOL_RESTOCK_FROM_CHEST.get()) {
+        if (chestBackoff > 0) {
+            chestBackoff--;
+        } else if (MaidOverdriveConfig.ENABLE_TOOL_RESTOCK_FROM_CHEST.get()) {
             int searchRadius = Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid));
             Optional<BlockPos> chestOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, searchRadius);
             if (chestOpt.isPresent()
@@ -116,6 +122,8 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
             MaidStatusTracker.clearStatus(maid);
             cooldown = 20;
         } else {
+            this.lastPos = maid.position();
+            this.stallTicks = 0;
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
             BehaviorUtils.setWalkAndLookTargetMemories(maid, restockChestPos, 0.7f, 2);
         }
@@ -151,14 +159,34 @@ public class MaidSmartToolSwapBehavior extends Behavior<EntityMaid> {
             restockChestPos = null;
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             cooldown = 20;
-        } else if (maid.getNavigation().isDone()) {
-            BehaviorUtils.setWalkAndLookTargetMemories(maid, restockChestPos, 0.7f, 2);
+        } else {
+            Vec3 current = maid.position();
+            if (lastPos != null && current.distanceToSqr(lastPos) < 0.04D) {
+                stallTicks++;
+                if (stallTicks >= 60) {
+                    boolean lowHeld = MaidToolHelper.hasLowDurabilityToolInHand(maid, matcher);
+                    MaidStatusTracker.setStatus(maid, lowHeld ? MaidStatus.TOOL_LOW : MaidStatus.NO_TOOL);
+                    restockChestPos = null;
+                    maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                    chestBackoff = 120;
+                    cooldown = 40;
+                    return;
+                }
+            } else {
+                lastPos = current;
+                stallTicks = 0;
+            }
+            if (maid.getNavigation().isDone()) {
+                BehaviorUtils.setWalkAndLookTargetMemories(maid, restockChestPos, 0.7f, 2);
+            }
         }
     }
 
     @Override
     protected void stop(ServerLevel level, EntityMaid maid, long gameTime) {
         restockChestPos = null;
+        lastPos = null;
+        stallTicks = 0;
     }
 
     private Predicate<ItemStack> getRequiredToolMatcher(IMaidTask task) {

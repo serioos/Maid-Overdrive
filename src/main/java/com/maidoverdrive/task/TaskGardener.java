@@ -4,6 +4,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitSounds;
 import com.github.tartaricacid.touhoulittlemaid.util.SoundUtil;
 import com.maidoverdrive.MaidOverdriveMod;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.ai.task.MaidGardenerBonemealTask;
 import com.maidoverdrive.ai.task.MaidGardenerMoveTask;
 import com.mojang.datafixers.util.Pair;
@@ -48,6 +49,7 @@ public class TaskGardener extends AbstractFilterableTask {
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
         return Lists.newArrayList(Pair.of("has_bonemeal", m ->
-                com.github.tartaricacid.touhoulittlemaid.util.ItemsUtil.isStackIn(m, s -> s.is(Items.BONE_MEAL))));
+                com.github.tartaricacid.touhoulittlemaid.util.ItemsUtil.isStackIn(m, s -> s.is(Items.BONE_MEAL))
+                        || BlockFilterHelper.getFilterData(m).getLinkedChest().isPresent()));
     }
 }

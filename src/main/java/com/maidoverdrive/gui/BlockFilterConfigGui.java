@@ -35,6 +35,10 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
 
     private static BlockFilterData copiedConfigClipboard = null;
 
+    public static void clearClipboard() {
+        copiedConfigClipboard = null;
+    }
+
     private BlockFilterData localData;
     private int page = 0;
 
@@ -539,9 +543,14 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
                         }
                 ))).bounds(startX, startY, 161, 16).build());
 
+        int maxPage = Math.max(0, (recipes.size() - 1) / ROWS_PER_PAGE);
+        if (page > maxPage) page = maxPage;
+
         int listY = startY + 22;
-        for (int i = 0; i < Math.min(3, recipes.size()); i++) {
-            final int idx = i;
+        int startIndex = page * ROWS_PER_PAGE;
+        for (int i = 0; i < ROWS_PER_PAGE; i++) {
+            final int idx = startIndex + i;
+            if (idx >= recipes.size()) break;
             this.addRenderableWidget(Button.builder(Component.literal("X"), btn -> {
                 List<String> next = new ArrayList<>(localData.getCrafterRecipes());
                 if (idx < next.size()) {
@@ -552,7 +561,23 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
             }).bounds(startX + 145, listY + i * 16, 16, 14).build());
         }
 
-        addRadiusButtons(startX, startY + 76, 14);
+        if (recipes.size() > ROWS_PER_PAGE) {
+            this.addRenderableWidget(Button.builder(Component.literal("<"), btn -> {
+                if (page > 0) {
+                    page--;
+                    rebuildWidgets();
+                }
+            }).bounds(startX, startY + 72, 18, 14).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal(">"), btn -> {
+                if ((page + 1) * ROWS_PER_PAGE < recipes.size()) {
+                    page++;
+                    rebuildWidgets();
+                }
+            }).bounds(startX + 22, startY + 72, 18, 14).build());
+        }
+
+        addRadiusButtons(startX, startY + 90, 14);
         addCopyPasteButtons(startX, startY + 112, 46, 16);
     }
 
@@ -765,19 +790,25 @@ public class BlockFilterConfigGui extends MaidTaskConfigGui<BlockFilterConfigCon
     private void renderCrafterText(GuiGraphics graphics, int startX, int startY) {
         List<String> recipes = localData.getCrafterRecipes();
         int listY = startY + 22;
-        for (int i = 0; i < Math.min(3, recipes.size()); i++) {
-            graphics.drawString(this.font, truncate(recipes.get(i), 23),
+        int startIndex = page * ROWS_PER_PAGE;
+        for (int i = 0; i < ROWS_PER_PAGE; i++) {
+            int idx = startIndex + i;
+            if (idx >= recipes.size()) break;
+            graphics.drawString(this.font, truncate(recipes.get(idx), 23),
                     startX + 2, listY + i * 16 + 3, 0x333333, false);
         }
-        graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.label"),
-                startX + 2, startY + 79, 0x333333, false);
-        graphics.drawCenteredString(this.font, getRadiusValueComponent(),
-                startX + 120, startY + 79, 0x225588);
 
         Component chestText = localData.getLinkedChest()
                 .map(p -> Component.translatable("gui.maidoverdrive.crafter.chest", p.getX(), p.getY(), p.getZ()))
                 .orElseGet(() -> Component.translatable("gui.maidoverdrive.crafter.chest.none"));
-        drawEllipsized(graphics, chestText, startX + 2, startY + 97, 156, 0x225588);
+        int chestX = recipes.size() > ROWS_PER_PAGE ? startX + 44 : startX + 2;
+        int chestMaxW = (startX + 160) - chestX;
+        drawEllipsized(graphics, chestText, chestX, startY + 75, Math.max(40, chestMaxW), 0x225588);
+
+        graphics.drawString(this.font, Component.translatable("gui.maidoverdrive.filter.radius.label"),
+                startX + 2, startY + 93, 0x333333, false);
+        graphics.drawCenteredString(this.font, getRadiusValueComponent(),
+                startX + 120, startY + 93, 0x225588);
     }
 
     private void renderTraderText(GuiGraphics graphics, int startX, int startY) {

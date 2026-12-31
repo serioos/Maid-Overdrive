@@ -24,7 +24,6 @@ import net.minecraft.world.entity.animal.Sheep;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.enchantment.Enchantments;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.items.IItemHandler;
 
@@ -62,6 +61,12 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
 
     public static void clearAllCooldowns() {
         COW_MILK_COOLDOWN.clear();
+    }
+
+    public static void removeCowCooldown(UUID cowId) {
+        if (cowId != null) {
+            COW_MILK_COOLDOWN.remove(cowId);
+        }
     }
 
     @Override
@@ -189,7 +194,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
             Animal bestButcher = null;
             double bestButcherDist = Double.MAX_VALUE;
             for (Animal a : animals) {
-                if (a.isBaby() || a.hasCustomName()) continue;
+                if (a.isBaby() || a.hasCustomName() || a.isLeashed() || a.isVehicle()) continue;
                 int total = totalByType.getOrDefault(a.getType(), 0);
                 int adults = adultByType.getOrDefault(a.getType(), 0);
                 if (total >= cfg.mobCap() && adults > cfg.keepCount()) {
@@ -304,11 +309,14 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         ItemStack shears = maid.getMainHandItem();
         if (!MaidToolHelper.isUsableTool(shears, MaidToolHelper::isShears)) return;
 
-        // Direct-to-inventory shearing (drops safely if both maid and chest are full)
-        sheep.setSheared(true);
-        int count = 1 + level.random.nextInt(3);
-        ItemStack wool = new ItemStack(woolForColor(sheep.getColor()), count);
-        MaidInventoryHelper.giveToMaidOrChestOrDrop(level, maid, wool, cachedChest);
+        // Direct-to-inventory shearing via Forge onSheared (respects modded sheep/loot)
+        int fortune = shears.getEnchantmentLevel(Enchantments.BLOCK_FORTUNE);
+        List<ItemStack> drops = sheep.onSheared(null, shears, level, sheep.blockPosition(), fortune);
+        for (ItemStack drop : drops) {
+            if (!drop.isEmpty()) {
+                MaidInventoryHelper.giveToMaidOrChestOrDrop(level, maid, drop, cachedChest);
+            }
+        }
 
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.SHEEP_SHEAR, 0.9f, 1.0f);
@@ -318,6 +326,9 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
     }
 
     private void performMilk(ServerLevel level, EntityMaid maid, Cow cow, long gameTime) {
+        if (cow.isBaby() || !cow.isAlive()) return;
+        long lastMilk = COW_MILK_COOLDOWN.getOrDefault(cow.getUUID(), -MILK_COOLDOWN_TICKS);
+        if (gameTime - lastMilk < MILK_COOLDOWN_TICKS) return;
         ItemStack bucket = extractFromMaidOrChest(level, maid, cachedChest, s -> s.is(Items.BUCKET), 1);
         if (bucket.isEmpty()) return;
 
@@ -347,7 +358,8 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
             MaidToolHelper.restockToolFromChest(level, maid, cachedChest, MaidToolHelper::isButcherWeapon, true);
         }
         ItemStack weapon = maid.getMainHandItem();
-        if (weapon.isDamageableItem() && MaidToolHelper.isLowDurability(weapon)) {
+        boolean isWeapon = MaidToolHelper.isButcherWeapon(weapon);
+        if (isWeapon && weapon.isDamageableItem() && MaidToolHelper.isLowDurability(weapon)) {
             MaidStatusTracker.setStatus(maid, MaidStatus.TOOL_LOW);
             return;
         }
@@ -357,12 +369,14 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         } else if (weapon.getItem() instanceof AxeItem axe) {
             damage = Math.max(damage, axe.getAttackDamage() + 2.0f);
         }
-        damage += weapon.getEnchantmentLevel(Enchantments.SHARPNESS) * 1.5f;
+        if (isWeapon) {
+            damage += weapon.getEnchantmentLevel(Enchantments.SHARPNESS) * 1.5f;
+        }
 
         maid.swing(InteractionHand.MAIN_HAND);
         // LivingDropsEvent in MaidDropCaptureEvents captures all drops (with Looting!) straight into maid inventory
         animal.hurt(level.damageSources().mobAttack(maid), Math.max(damage, animal.getHealth() + 2.0f));
-        if (weapon.isDamageableItem()) {
+        if (isWeapon && weapon.isDamageableItem()) {
             weapon.hurtAndBreak(1, maid, m -> m.broadcastBreakEvent(EquipmentSlot.MAINHAND));
         }
     }
@@ -421,24 +435,4 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         return false;
     }
 
-    private static Item woolForColor(DyeColor color) {
-        return switch (color) {
-            case WHITE -> Blocks.WHITE_WOOL.asItem();
-            case ORANGE -> Blocks.ORANGE_WOOL.asItem();
-            case MAGENTA -> Blocks.MAGENTA_WOOL.asItem();
-            case LIGHT_BLUE -> Blocks.LIGHT_BLUE_WOOL.asItem();
-            case YELLOW -> Blocks.YELLOW_WOOL.asItem();
-            case LIME -> Blocks.LIME_WOOL.asItem();
-            case PINK -> Blocks.PINK_WOOL.asItem();
-            case GRAY -> Blocks.GRAY_WOOL.asItem();
-            case LIGHT_GRAY -> Blocks.LIGHT_GRAY_WOOL.asItem();
-            case CYAN -> Blocks.CYAN_WOOL.asItem();
-            case PURPLE -> Blocks.PURPLE_WOOL.asItem();
-            case BLUE -> Blocks.BLUE_WOOL.asItem();
-            case BROWN -> Blocks.BROWN_WOOL.asItem();
-            case GREEN -> Blocks.GREEN_WOOL.asItem();
-            case RED -> Blocks.RED_WOOL.asItem();
-            case BLACK -> Blocks.BLACK_WOOL.asItem();
-        };
-    }
 }

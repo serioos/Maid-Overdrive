@@ -123,7 +123,12 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
         if (targetPos == null || !level.isLoaded(targetPos)) {
             return false;
         }
-        if (!restockingFromChest) {
+        if (restockingFromChest) {
+            if ((gameTime % 10L == 0L)
+                    && !MaidChestHelper.containsMatchingWithOverflow(level, maid, targetPos, MaidLighterTask::isTorchItem)) {
+                return false;
+            }
+        } else {
             if (!hasTorchesInInventory(maid)) {
                 return false;
             }
@@ -138,7 +143,7 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetPos == null || !level.isLoaded(targetPos)) return;
 
-        if (targetPos.closerToCenterThan(maid.position(), 3.6D)) {
+        if (targetPos.closerToCenterThan(maid.getEyePosition(), 3.8D)) {
             if (restockingFromChest) {
                 int count = MaidOverdriveConfig.LIGHTER_RESTOCK_COUNT.get();
                 ItemStack pulled = MaidChestHelper.extractMatchingWithOverflow(
@@ -195,9 +200,7 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         BlockPos.MutableBlockPos below = new BlockPos.MutableBlockPos();
 
-        // Pre-collect existing torches once per scan to avoid nested O(R^2 * S^2) block queries
-        List<BlockPos> existingTorches = collectExistingTorches(level, origin, searchRadius + checkDist);
-
+        BlockPos.MutableBlockPos torchProbe = new BlockPos.MutableBlockPos();
         for (int r = 0; r <= searchRadius; r++) {
             for (int x = -r; x <= r; x++) {
                 for (int z = -r; z <= r; z++) {
@@ -213,10 +216,10 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
                         if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) {
                             continue;
                         }
-                        if (!level.getBlockState(cursor).isAir() || !level.getFluidState(cursor).isEmpty()) {
+                        if (level.getBrightness(LightLayer.BLOCK, cursor) >= minLight) {
                             continue;
                         }
-                        if (level.getBrightness(LightLayer.BLOCK, cursor) >= minLight) {
+                        if (!level.getBlockState(cursor).isAir() || !level.getFluidState(cursor).isEmpty()) {
                             continue;
                         }
                         below.set(cursor.getX(), cursor.getY() - 1, cursor.getZ());
@@ -226,7 +229,7 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
                                 || !Blocks.TORCH.defaultBlockState().canSurvive(level, cursor)) {
                             continue;
                         }
-                        if (hasNearbyTorch(cursor, existingTorches, checkDistSq)) {
+                        if (hasNearbyTorchInWorld(level, cursor, checkDist, checkDistSq, torchProbe)) {
                             continue;
                         }
                         return cursor.immutable();
@@ -237,37 +240,21 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
         return null;
     }
 
-    private List<BlockPos> collectExistingTorches(ServerLevel level, BlockPos origin, int scanRadius) {
-        List<BlockPos> torches = new ArrayList<>();
-        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
-        for (int dy = -5; dy <= 5; dy++) {
-            int y = origin.getY() + dy;
-            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
-                int x = origin.getX() + dx;
-                for (int dz = -scanRadius; dz <= scanRadius; dz++) {
-                    int z = origin.getZ() + dz;
-                    probe.set(x, y, z);
-                    if (!level.isLoaded(probe)) continue;
-                    Block block = level.getBlockState(probe).getBlock();
-                    if (block instanceof TorchBlock || block instanceof WallTorchBlock) {
-                        torches.add(probe.immutable());
-                    }
-                }
-            }
-        }
-        return torches;
-    }
-
-    private boolean hasNearbyTorch(BlockPos pos, List<BlockPos> existingTorches, int checkDistSq) {
+    private boolean hasNearbyTorchInWorld(ServerLevel level, BlockPos pos, int checkDist, int checkDistSq,
+                                          BlockPos.MutableBlockPos probe) {
         int px = pos.getX();
         int py = pos.getY();
         int pz = pos.getZ();
-        for (BlockPos torch : existingTorches) {
-            if (Math.abs(torch.getY() - py) <= 2) {
-                int dx = torch.getX() - px;
-                int dz = torch.getZ() - pz;
-                if (dx * dx + dz * dz <= checkDistSq) {
-                    return true;
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -checkDist; dx <= checkDist; dx++) {
+                for (int dz = -checkDist; dz <= checkDist; dz++) {
+                    if (dx * dx + dz * dz > checkDistSq) continue;
+                    probe.set(px + dx, py + dy, pz + dz);
+                    if (!level.isLoaded(probe)) continue;
+                    Block block = level.getBlockState(probe).getBlock();
+                    if (block instanceof TorchBlock || block instanceof WallTorchBlock) {
+                        return true;
+                    }
                 }
             }
         }
@@ -275,10 +262,18 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
     }
 
     private boolean tryPlaceTorch(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        if (!level.isLoaded(pos) || !level.getBlockState(pos).isAir() || !level.getFluidState(pos).isEmpty()) {
+        if (!level.isLoaded(pos) || !maid.canDestroyBlock(pos)
+                || !level.getBlockState(pos).isAir() || !level.getFluidState(pos).isEmpty()) {
             return false;
         }
         if (level.getBrightness(LightLayer.BLOCK, pos) >= MaidOverdriveConfig.LIGHTER_MIN_BLOCK_LIGHT.get()) {
+            return false;
+        }
+        BlockPos below = pos.below();
+        BlockState belowState = level.getBlockState(below);
+        if (belowState.hasBlockEntity()
+                || !belowState.isFaceSturdy(level, below, Direction.UP)
+                || !Blocks.TORCH.defaultBlockState().canSurvive(level, pos)) {
             return false;
         }
         ItemStack torchStack = extractOneTorch(maid);
@@ -288,10 +283,6 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
         BlockState torchState = torchStack.is(Items.SOUL_TORCH)
                 ? Blocks.SOUL_TORCH.defaultBlockState()
                 : Blocks.TORCH.defaultBlockState();
-        if (!torchState.canSurvive(level, pos)) {
-            MaidInventoryHelper.giveToMaidOrDrop(maid, torchStack);
-            return false;
-        }
         if (level.setBlock(pos, torchState, Block.UPDATE_ALL)) {
             level.playSound(null, pos, SoundEvents.WOOD_PLACE, SoundSource.BLOCKS, 0.8f, 1.0f);
             maid.swing(InteractionHand.MAIN_HAND);

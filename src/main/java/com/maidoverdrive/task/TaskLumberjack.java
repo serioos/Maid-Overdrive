@@ -7,6 +7,7 @@ import com.maidoverdrive.MaidOverdriveMod;
 import com.maidoverdrive.ai.task.MaidLumberjackChopTask;
 import com.maidoverdrive.ai.task.MaidLumberjackMoveTask;
 import com.maidoverdrive.ai.task.MaidLumberjackPlantTask;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.resources.ResourceLocation;
@@ -50,6 +51,6 @@ public class TaskLumberjack extends AbstractFilterableTask {
 
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
-        return Lists.newArrayList(Pair.of("has_axe", MaidToolHelper::hasUsableAxe));
+        return Lists.newArrayList(Pair.of("has_axe", m -> MaidToolHelper.hasUsableAxe(m) || BlockFilterHelper.getFilterData(m).getLinkedChest().isPresent()));
     }
 }

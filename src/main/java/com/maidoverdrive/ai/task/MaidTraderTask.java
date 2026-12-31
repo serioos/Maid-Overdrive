@@ -195,8 +195,8 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
             // notifyTrade increments offer uses, grants villager XP, and handles restock/level-up
             villager.notifyTrade(offer);
 
-            // Deposit bought item directly into output chest (falling back to maid/drop if full)
-            ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, result);
+            // Deposit bought item directly into output chest (excluding inputChestPos from overflow)
+            ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, result, inputChestPos);
             if (!rem.isEmpty()) {
                 MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
             }
@@ -235,30 +235,41 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
         if (required.hasTag()) {
             return ItemStack.isSameItemSameTags(candidate, required);
         }
-        return ItemStack.isSameItem(candidate, required);
+        return !candidate.hasTag() && ItemStack.isSameItem(candidate, required);
     }
 
     private boolean hasPayment(IItemHandler chest, ItemStack costA, ItemStack costB) {
         int needA = costA.isEmpty() ? 0 : costA.getCount();
         int needB = costB.isEmpty() ? 0 : costB.getCount();
-        boolean sameItem = !costA.isEmpty() && !costB.isEmpty() && ItemStack.isSameItemSameTags(costA, costB);
-
-        int countA = 0;
-        int countB = 0;
-        for (int i = 0; i < chest.getSlots(); i++) {
+        int slots = chest.getSlots();
+        int[] avail = new int[slots];
+        for (int i = 0; i < slots; i++) {
             ItemStack s = chest.getStackInSlot(i);
-            if (s.isEmpty()) continue;
-            if (!costA.isEmpty() && matchesPaymentItem(s, costA)) {
-                countA += s.getCount();
-            }
-            if (!sameItem && !costB.isEmpty() && matchesPaymentItem(s, costB)) {
-                countB += s.getCount();
-            }
+            avail[i] = s.isEmpty() ? 0 : chest.extractItem(i, s.getCount(), true).getCount();
         }
-        if (sameItem) {
-            return countA >= (needA + needB);
+        if (needA > 0) {
+            for (int i = 0; i < slots && needA > 0; i++) {
+                if (avail[i] <= 0) continue;
+                if (matchesPaymentItem(chest.getStackInSlot(i), costA)) {
+                    int take = Math.min(avail[i], needA);
+                    avail[i] -= take;
+                    needA -= take;
+                }
+            }
+            if (needA > 0) return false;
         }
-        return countA >= needA && countB >= needB;
+        if (needB > 0) {
+            for (int i = 0; i < slots && needB > 0; i++) {
+                if (avail[i] <= 0) continue;
+                if (matchesPaymentItem(chest.getStackInSlot(i), costB)) {
+                    int take = Math.min(avail[i], needB);
+                    avail[i] -= take;
+                    needB -= take;
+                }
+            }
+            if (needB > 0) return false;
+        }
+        return true;
     }
 
     private boolean consumePayment(IItemHandler chest, EntityMaid maid, ItemStack costA, ItemStack costB) {

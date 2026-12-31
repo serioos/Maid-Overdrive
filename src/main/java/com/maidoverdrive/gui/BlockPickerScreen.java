@@ -47,7 +47,7 @@ public class BlockPickerScreen extends Screen {
 
     private static final Map<String, List<BlockOption>> OPTION_CACHE = new HashMap<>();
 
-    private record BlockOption(String id, String displayName, String searchText, ItemStack icon, boolean priority) {}
+    private record BlockOption(String id, String displayName, String sortKey, String searchText, ItemStack icon, boolean priority) {}
 
     private final Screen parent;
     private final String taskId;
@@ -153,8 +153,9 @@ public class BlockPickerScreen extends Screen {
             if (eligible) {
                 ItemStack icon = new ItemStack(item);
                 String name = icon.getHoverName().getString();
-                String search = (name + " " + idStr).toLowerCase(Locale.ROOT);
-                options.add(new BlockOption(idStr, name, search, icon, priority));
+                String sortKey = name.toLowerCase(Locale.ROOT);
+                String search = sortKey + " " + idStr.toLowerCase(Locale.ROOT);
+                options.add(new BlockOption(idStr, name, sortKey, search, icon, priority));
             }
         }
 
@@ -162,7 +163,7 @@ public class BlockPickerScreen extends Screen {
             if (a.priority() != b.priority()) {
                 return a.priority() ? -1 : 1;
             }
-            return a.displayName().compareToIgnoreCase(b.displayName());
+            return a.sortKey().compareTo(b.sortKey());
         });
         return List.copyOf(options);
     }

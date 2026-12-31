@@ -22,6 +22,9 @@ import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -31,6 +34,13 @@ import java.util.Optional;
  */
 public class MaidComposterTask extends Behavior<EntityMaid> {
     private static final int MAX_COMPOSTER_SCAN_RADIUS = 24;
+    private static final long FULL_SCAN_INTERVAL_TICKS = 200L;
+
+    private final List<BlockPos> cachedComposters = new ArrayList<>();
+    private long lastFullScanTick = Long.MIN_VALUE;
+    private BlockPos lastScanCenter = null;
+    private int lastScanRadius = -1;
+    private int emptyScanStreak = 0;
 
     private BlockPos targetComposter = null;
     private BlockPos cachedChest = null;
@@ -59,38 +69,63 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
         Optional<BlockPos> chestPosOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);
         boolean hasOrganic = hasCompostableItem(level, maid, chestPosOpt);
 
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        boolean needFullScan = lastScanCenter == null
+                || !lastScanCenter.equals(center)
+                || lastScanRadius != scanRadius
+                || (gameTime - lastFullScanTick) >= FULL_SCAN_INTERVAL_TICKS;
 
-        for (int dy = -3; dy <= 3; dy++) {
-            int y = center.getY() + dy;
-            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
-                int x = center.getX() + dx;
-                for (int dz = -scanRadius; dz <= scanRadius; dz++) {
-                    int z = center.getZ() + dz;
-                    cursor.set(x, y, z);
-                    if (!level.isLoaded(cursor)) continue;
-                    if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) continue;
-                    BlockState state = level.getBlockState(cursor);
-                    if (!(state.getBlock() instanceof ComposterBlock)) continue;
-                    int fill = state.getValue(ComposterBlock.LEVEL);
-                    if (fill == 8 || (fill < 7 && hasOrganic)) {
-                        double d = cursor.distSqr(maidPos);
-                        if (d < bestDist) {
-                            bestDist = d;
-                            best = cursor.immutable();
+        if (needFullScan) {
+            cachedComposters.clear();
+            BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+            for (int dy = -3; dy <= 3; dy++) {
+                int y = center.getY() + dy;
+                for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                    int x = center.getX() + dx;
+                    for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+                        int z = center.getZ() + dz;
+                        cursor.set(x, y, z);
+                        if (!level.isLoaded(cursor)) continue;
+                        if (level.getBlockState(cursor).getBlock() instanceof ComposterBlock) {
+                            cachedComposters.add(cursor.immutable());
                         }
                     }
                 }
             }
+            lastFullScanTick = gameTime;
+            lastScanCenter = center.immutable();
+            lastScanRadius = scanRadius;
+        }
+
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        Iterator<BlockPos> it = cachedComposters.iterator();
+        while (it.hasNext()) {
+            BlockPos pos = it.next();
+            if (!level.isLoaded(pos)) continue;
+            BlockState state = level.getBlockState(pos);
+            if (!(state.getBlock() instanceof ComposterBlock)) {
+                it.remove();
+                continue;
+            }
+            if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, pos, gameTime)) continue;
+            int fill = state.getValue(ComposterBlock.LEVEL);
+            if (fill == 8 || (fill < 7 && hasOrganic)) {
+                double d = pos.distSqr(maidPos);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = pos;
+                }
+            }
         }
         if (best != null) {
+            emptyScanStreak = 0;
             targetComposter = best;
             cachedChest = chestPosOpt.orElse(null);
             unreachableTicks = 0;
             return true;
         }
+        emptyScanStreak = Math.min(emptyScanStreak + 1, 10);
+        scanCooldown = emptyScanStreak >= 3 ? 60 : 30;
         return false;
     }
 
@@ -186,21 +221,21 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
             ItemStack s = inv.getStackInSlot(i);
             if (!s.isEmpty() && isSafeCompostable(s)) return true;
         }
-        return chestPosOpt.map(p -> MaidChestHelper.containsMatchingWithOverflow(level, maid, p, this::isSafeCompostable))
+        return chestPosOpt.map(p -> MaidChestHelper.containsMatchingWithOverflow(level, maid, p, MaidComposterTask::isSafeCompostable))
                 .orElse(false);
     }
 
     private ItemStack takeCompostable(ServerLevel level, EntityMaid maid, BlockPos chestPos) {
         IItemHandler inv = maid.getAvailableBackpackInv();
-        ItemStack fromMaid = MaidChestHelper.extractMatching(inv, this::isSafeCompostable, 1);
+        ItemStack fromMaid = MaidChestHelper.extractMatching(inv, MaidComposterTask::isSafeCompostable, 1);
         if (!fromMaid.isEmpty()) return fromMaid;
         if (chestPos != null) {
-            return MaidChestHelper.extractMatchingWithOverflow(level, maid, chestPos, this::isSafeCompostable, 1);
+            return MaidChestHelper.extractMatchingWithOverflow(level, maid, chestPos, MaidComposterTask::isSafeCompostable, 1);
         }
         return ItemStack.EMPTY;
     }
 
-    private boolean isSafeCompostable(ItemStack stack) {
+    public static boolean isSafeCompostable(ItemStack stack) {
         return ComposterBlock.COMPOSTABLES.containsKey(stack.getItem())
                 && !stack.is(ItemTags.SAPLINGS)
                 && !stack.is(Items.GOLDEN_APPLE)

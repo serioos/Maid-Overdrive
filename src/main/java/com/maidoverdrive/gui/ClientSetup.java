@@ -26,6 +26,7 @@ public final class ClientSetup {
             MaidStatusTracker.clearClientCache();
             BlockPickerScreen.clearCache();
             ItemPickerScreen.clearCache();
+            BlockFilterConfigGui.clearClipboard();
         }
 
         @SubscribeEvent

@@ -6,6 +6,7 @@ import com.github.tartaricacid.touhoulittlemaid.util.SoundUtil;
 import com.maidoverdrive.MaidOverdriveMod;
 import com.maidoverdrive.ai.task.MaidMinerBreakTask;
 import com.maidoverdrive.ai.task.MaidMinerMoveTask;
+import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.resources.ResourceLocation;
@@ -48,6 +49,6 @@ public class TaskMiner extends AbstractFilterableTask {
 
     @Override
     public List<Pair<String, Predicate<EntityMaid>>> getConditionDescription(EntityMaid maid) {
-        return Lists.newArrayList(Pair.of("has_pickaxe", MaidToolHelper::hasUsablePickaxe));
+        return Lists.newArrayList(Pair.of("has_pickaxe", m -> MaidToolHelper.hasUsablePickaxe(m) || BlockFilterHelper.getFilterData(m).getLinkedChest().isPresent()));
     }
 }

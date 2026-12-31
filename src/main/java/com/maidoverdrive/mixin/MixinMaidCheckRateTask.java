@@ -13,9 +13,19 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @Mixin(value = MaidCheckRateTask.class, remap = false)
 public abstract class MixinMaidCheckRateTask {
 
+    private boolean maidoverdrive$shouldScaleTask() {
+        if (!MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get()) {
+            return false;
+        }
+        if (MaidOverdriveConfig.AI_OPTIMIZE_OVERDRIVE_ONLY.get()) {
+            return this.getClass().getName().startsWith("com.maidoverdrive.");
+        }
+        return true;
+    }
+
     @ModifyVariable(method = "setNextCheckTickCount", at = @At("HEAD"), argsOnly = true)
     private int maidoverdrive$optimizeCheckDelay(int nextCheckTickCount) {
-        if (!MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get() || nextCheckTickCount <= 2) {
+        if (!maidoverdrive$shouldScaleTask() || nextCheckTickCount <= 2) {
             return nextCheckTickCount;
         }
         double mult = MaidOverdriveConfig.AI_CHECK_RATE_MULTIPLIER.get();
@@ -24,7 +34,7 @@ public abstract class MixinMaidCheckRateTask {
 
     @ModifyVariable(method = "setMaxCheckRate", at = @At("HEAD"), argsOnly = true)
     private int maidoverdrive$optimizeMaxRate(int maxCheckRate) {
-        if (!MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get() || maxCheckRate <= 4) {
+        if (!maidoverdrive$shouldScaleTask() || maxCheckRate <= 4) {
             return maxCheckRate;
         }
         double mult = MaidOverdriveConfig.AI_CHECK_RATE_MULTIPLIER.get();

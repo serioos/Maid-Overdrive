@@ -69,6 +69,9 @@ public class MaidShovelerDigTask extends Behavior<EntityMaid> {
                         if (!MaidChestHelper.hasEmptySlot(maid)) {
                             break;
                         }
+                        if (!BlockFilterHelper.isWithinWorkArea(maid, blockPos)) {
+                            continue;
+                        }
                         BlockState currentState = level.getBlockState(blockPos);
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isShovel)
                                 || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {

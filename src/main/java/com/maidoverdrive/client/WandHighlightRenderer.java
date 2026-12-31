@@ -41,6 +41,17 @@ import java.util.OptionalDouble;
  */
 @Mod.EventBusSubscriber(modid = MaidOverdriveMod.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
 public final class WandHighlightRenderer {
+    private static final int RING_SEGMENTS = 36;
+    private static final float[] RING_COS = new float[RING_SEGMENTS + 1];
+    private static final float[] RING_SIN = new float[RING_SEGMENTS + 1];
+
+    static {
+        for (int i = 0; i <= RING_SEGMENTS; i++) {
+            double angle = (2.0 * Math.PI * i) / RING_SEGMENTS;
+            RING_COS[i] = (float) Math.cos(angle);
+            RING_SIN[i] = (float) Math.sin(angle);
+        }
+    }
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -74,6 +85,7 @@ public final class WandHighlightRenderer {
         MultiBufferSource.BufferSource bufferSource = mc.renderBuffers().bufferSource();
 
         poseStack.pushPose();
+        try {
         poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
 
         VertexConsumer lines = bufferSource.getBuffer(OverlayRenderTypes.LINES_THROUGH_WALLS);
@@ -133,33 +145,33 @@ public final class WandHighlightRenderer {
         }
 
         bufferSource.endBatch(OverlayRenderTypes.LINES_THROUGH_WALLS);
-        poseStack.popPose();
+        } finally {
+            poseStack.popPose();
+        }
     }
 
     private static void renderRadiusRing(PoseStack poseStack, VertexConsumer consumer,
                                          BlockPos center, int radius,
                                          float r, float g, float b, float a) {
-        int segments = 36;
-        double cx = center.getX() + 0.5;
-        double cy = center.getY() + 0.15;
-        double cz = center.getZ() + 0.5;
+        float cx = center.getX() + 0.5f;
+        float cy = center.getY() + 0.15f;
+        float cyUpper = cy + 2.0f;
+        float cz = center.getZ() + 0.5f;
         Matrix4f pose = poseStack.last().pose();
         Matrix3f normal = poseStack.last().normal();
 
-        for (int i = 0; i < segments; i++) {
-            double a1 = (2.0 * Math.PI * i) / segments;
-            double a2 = (2.0 * Math.PI * (i + 1)) / segments;
-            float x1 = (float) (cx + Math.cos(a1) * radius);
-            float z1 = (float) (cz + Math.sin(a1) * radius);
-            float x2 = (float) (cx + Math.cos(a2) * radius);
-            float z2 = (float) (cz + Math.sin(a2) * radius);
+        for (int i = 0; i < RING_SEGMENTS; i++) {
+            float x1 = cx + RING_COS[i] * radius;
+            float z1 = cz + RING_SIN[i] * radius;
+            float x2 = cx + RING_COS[i + 1] * radius;
+            float z2 = cz + RING_SIN[i + 1] * radius;
 
-            consumer.vertex(pose, x1, (float) cy, z1).color(r, g, b, a).normal(normal, 0, 1, 0).endVertex();
-            consumer.vertex(pose, x2, (float) cy, z2).color(r, g, b, a).normal(normal, 0, 1, 0).endVertex();
+            consumer.vertex(pose, x1, cy, z1).color(r, g, b, a).normal(normal, 0, 1, 0).endVertex();
+            consumer.vertex(pose, x2, cy, z2).color(r, g, b, a).normal(normal, 0, 1, 0).endVertex();
 
             // Upper ring at +2 blocks for easy spatial depth perception
-            consumer.vertex(pose, x1, (float) (cy + 2.0), z1).color(r, g, b, a * 0.45f).normal(normal, 0, 1, 0).endVertex();
-            consumer.vertex(pose, x2, (float) (cy + 2.0), z2).color(r, g, b, a * 0.45f).normal(normal, 0, 1, 0).endVertex();
+            consumer.vertex(pose, x1, cyUpper, z1).color(r, g, b, a * 0.45f).normal(normal, 0, 1, 0).endVertex();
+            consumer.vertex(pose, x2, cyUpper, z2).color(r, g, b, a * 0.45f).normal(normal, 0, 1, 0).endVertex();
         }
     }
 

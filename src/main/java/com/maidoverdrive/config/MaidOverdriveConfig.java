@@ -7,6 +7,7 @@ public final class MaidOverdriveConfig {
 
     // AI Optimization & Global Upgrades
     public static final ForgeConfigSpec.BooleanValue ENABLE_AI_OPTIMIZATION;
+    public static final ForgeConfigSpec.BooleanValue AI_OPTIMIZE_OVERDRIVE_ONLY;
     public static final ForgeConfigSpec.DoubleValue AI_CHECK_RATE_MULTIPLIER;
     public static final ForgeConfigSpec.IntValue AI_ACTIVE_RECHECK_TICKS;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_TOOL_SWAP;
@@ -74,6 +75,9 @@ public final class MaidOverdriveConfig {
         ENABLE_AI_OPTIMIZATION = b
                 .comment("Master toggle for Maid Overdrive AI check-rate and reactivity speedups.")
                 .define("enableAiOptimization", true);
+        AI_OPTIMIZE_OVERDRIVE_ONLY = b
+                .comment("When true, apply AI check-rate multiplier only to Maid Overdrive tasks rather than all vanilla TLM tasks.")
+                .define("aiOptimizeOverdriveOnly", false);
         AI_CHECK_RATE_MULTIPLIER = b
                 .comment("Multiplier applied to MaidCheckRateTask cooldowns (lower = faster reaction, 1.0 = vanilla TLM).")
                 .defineInRange("aiCheckRateMultiplier", 0.35D, 0.1D, 1.0D);

@@ -2,6 +2,7 @@ package com.maidoverdrive.util;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.data.BlockFilterData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -299,7 +300,10 @@ public final class MaidToolHelper {
      * protection, and inserting drops directly into the maid's inventory.
      */
     public static boolean breakBlockWithTool(ServerLevel level, EntityMaid maid, BlockPos pos) {
-        BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
+        BlockFilterData data = BlockFilterHelper.getFilterData(maid);
+        BlockPos linkedChest = (MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get() && data.isAutoDeposit())
+                ? data.getLinkedChest().orElse(null)
+                : null;
         return breakBlockWithTool(level, maid, pos, linkedChest);
     }
 
@@ -317,12 +321,21 @@ public final class MaidToolHelper {
             return false;
         }
 
+        BlockFilterData filterData = BlockFilterHelper.getFilterData(maid);
+        BlockPos effectiveChest = (MaidOverdriveConfig.ENABLE_AUTO_DEPOSIT.get() && filterData.isAutoDeposit())
+                ? linkedChest
+                : null;
+
         // Fire Forge BlockEvent.BreakEvent so claim/protection mods and break listeners work properly
         ServerPlayer actor = resolveBreakActor(level, maid);
-        int exp = ForgeHooks.onBlockBreakEvent(level, GameType.SURVIVAL, actor, pos);
-        if (exp == -1) {
+        int eventExp = ForgeHooks.onBlockBreakEvent(level, GameType.SURVIVAL, actor, pos);
+        if (eventExp == -1) {
             return false;
         }
+        // Compute XP from the maid's actual tool enchantments rather than the owner's live held item
+        int fortune = tool.getEnchantmentLevel(Enchantments.BLOCK_FORTUNE);
+        int silkTouch = tool.getEnchantmentLevel(Enchantments.SILK_TOUCH);
+        int exp = state.getExpDrop(level, level.random, pos, fortune, silkTouch);
 
         BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
         List<ItemStack> drops = Block.getDrops(state, level, pos, blockEntity, maid, tool);
@@ -334,7 +347,7 @@ public final class MaidToolHelper {
                 if (drop.isEmpty()) {
                     continue;
                 }
-                ItemStack remainder = MaidInventoryHelper.giveToMaidOrChest(level, maid, drop, linkedChest);
+                ItemStack remainder = MaidInventoryHelper.giveToMaidOrChest(level, maid, drop, effectiveChest);
                 if (!remainder.isEmpty()) {
                     Block.popResource(level, pos, remainder);
                 }

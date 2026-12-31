@@ -9,6 +9,7 @@ import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.BlockFilterData.TaskFilterProfile;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.gui.BlockFilterConfigContainer;
+import com.maidoverdrive.util.BlockFilterHelper;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -17,6 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
 import java.util.function.Supplier;
@@ -79,6 +81,7 @@ public class SyncBlockFilterPacket {
         buf.writeVarInt(sm.tunnelDirection());
         buf.writeBoolean(sm.bridgeHazards());
         buf.writeBoolean(sm.quarryMode());
+        buf.writeOptional(sm.tunnelOrigin(), FriendlyByteBuf::writeBlockPos);
 
         // Rancher settings
         RancherConfig rc = d.getRancherConfig();
@@ -160,7 +163,8 @@ public class SyncBlockFilterPacket {
         int tunnelDir = Math.floorMod(buf.readVarInt(), 4);
         boolean bridgeHazards = buf.readBoolean();
         boolean quarryMode = buf.readBoolean();
-        StripMinerConfig sm = new StripMinerConfig(c1, c2, tunnelDir, bridgeHazards, quarryMode);
+        Optional<BlockPos> tunnelOrigin = buf.readOptional(FriendlyByteBuf::readBlockPos);
+        StripMinerConfig sm = new StripMinerConfig(c1, c2, tunnelDir, bridgeHazards, quarryMode, tunnelOrigin);
 
         int mobCap = Math.max(4, Math.min(64, buf.readVarInt()));
         int keepCount = Math.max(2, Math.min(Math.min(32, mobCap), buf.readVarInt()));
@@ -210,9 +214,7 @@ public class SyncBlockFilterPacket {
 
             BlockFilterData sanitized = sanitizeForServer(maid, msg.data);
             maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER, sanitized);
-            if (maid.isHomeModeEnable() && maid.hasRestriction() && sanitized.getWorkRadius() > 0) {
-                maid.restrictTo(maid.getRestrictCenter(), sanitized.getWorkRadius());
-            }
+            BlockFilterHelper.syncHomeRadius(maid);
         });
         ctx.setPacketHandled(true);
     }
@@ -221,11 +223,14 @@ public class SyncBlockFilterPacket {
         Level level = maid.level();
         BlockPos maidPos = maid.blockPosition();
 
-        // Keep only valid ResourceLocation profile keys
+        // Keep only valid ResourceLocation profile keys and registered filter entries
         Map<String, TaskFilterProfile> validProfiles = new LinkedHashMap<>();
         for (Map.Entry<String, TaskFilterProfile> e : raw.getProfiles().entrySet()) {
             if (ResourceLocation.tryParse(e.getKey()) != null) {
-                validProfiles.put(e.getKey(), e.getValue());
+                TaskFilterProfile p = e.getValue();
+                List<String> wl = sanitizeFilterEntries(p.getWhitelistEntries());
+                List<String> bl = sanitizeFilterEntries(p.getBlacklistEntries());
+                validProfiles.put(e.getKey(), new TaskFilterProfile(p.isWhitelist(), p.isVeinMode(), p.isAutoReplant(), wl, bl));
             }
         }
 
@@ -235,8 +240,9 @@ public class SyncBlockFilterPacket {
         StripMinerConfig rawSm = raw.getStripMinerConfig();
         Optional<BlockPos> c1 = validatePos(level, maidPos, rawSm.corner1());
         Optional<BlockPos> c2 = validatePos(level, maidPos, rawSm.corner2());
+        Optional<BlockPos> origin = validatePos(level, maidPos, rawSm.tunnelOrigin());
         StripMinerConfig sm = new StripMinerConfig(c1, c2, rawSm.tunnelDirection(), rawSm.bridgeHazards(),
-                rawSm.quarryMode() && c1.isPresent() && c2.isPresent());
+                rawSm.quarryMode() && c1.isPresent() && c2.isPresent(), origin);
 
         int maxSorterOutputs = Math.max(1, MaidOverdriveConfig.SORTER_MAX_OUTPUT_CHESTS.get());
         List<SorterOutputEntry> validOutputs = new ArrayList<>();
@@ -248,10 +254,25 @@ public class SyncBlockFilterPacket {
         }
 
         int maxCrafterRecipes = Math.max(1, MaidOverdriveConfig.CRAFTER_MAX_RECIPES.get());
-        List<String> rawRecipes = raw.getCrafterRecipes();
-        List<String> clampedRecipes = rawRecipes.size() > maxCrafterRecipes
-                ? new ArrayList<>(rawRecipes.subList(0, maxCrafterRecipes))
-                : rawRecipes;
+        List<String> validRecipes = new ArrayList<>();
+        for (String r : raw.getCrafterRecipes()) {
+            if (validRecipes.size() >= maxCrafterRecipes) break;
+            if (r == null) continue;
+            ResourceLocation rl = ResourceLocation.tryParse(r.trim());
+            if (rl != null && (ForgeRegistries.ITEMS.containsKey(rl) || level.getRecipeManager().byKey(rl).isPresent())) {
+                validRecipes.add(rl.toString());
+            }
+        }
+
+        List<String> validTraderTargets = new ArrayList<>();
+        for (String t : raw.getTraderTargets()) {
+            if (validTraderTargets.size() >= BlockFilterData.MAX_TRADER_TARGETS) break;
+            if (t == null) continue;
+            ResourceLocation rl = ResourceLocation.tryParse(t.trim());
+            if (rl != null && ForgeRegistries.ITEMS.containsKey(rl)) {
+                validTraderTargets.add(rl.toString());
+            }
+        }
 
         return new BlockFilterData(
                 validProfiles,
@@ -263,13 +284,37 @@ public class SyncBlockFilterPacket {
                 sm,
                 raw.getRancherConfig(),
                 validOutputs,
-                clampedRecipes,
-                raw.getTraderTargets()
+                validRecipes,
+                validTraderTargets
         );
     }
 
     private static Optional<BlockPos> validatePos(Level level, BlockPos maidPos, Optional<BlockPos> posOpt) {
         return posOpt.filter(p -> isValidPos(level, maidPos, p));
+    }
+
+    private static List<String> sanitizeFilterEntries(List<String> entries) {
+        List<String> valid = new ArrayList<>(entries.size());
+        for (String raw : entries) {
+            if (raw == null) continue;
+            String s = raw.trim().toLowerCase(Locale.ROOT);
+            if (s.isEmpty()) continue;
+            if (s.startsWith("#")) {
+                if (ResourceLocation.tryParse(s.substring(1)) != null) {
+                    valid.add(s);
+                }
+            } else if (s.startsWith("@")) {
+                if (s.length() > 1 && ResourceLocation.isValidNamespace(s.substring(1))) {
+                    valid.add(s);
+                }
+            } else {
+                ResourceLocation rl = ResourceLocation.tryParse(s);
+                if (rl != null && (ForgeRegistries.BLOCKS.containsKey(rl) || ForgeRegistries.ITEMS.containsKey(rl))) {
+                    valid.add(rl.toString());
+                }
+            }
+        }
+        return valid;
     }
 
     private static boolean isValidPos(Level level, BlockPos maidPos, BlockPos pos) {

@@ -21,6 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.OnDatapackSyncEvent;
@@ -84,7 +85,9 @@ public final class MaidDropCaptureEvents {
             return;
         }
         if (event.getEntity() instanceof EntityMaid maid) {
-            cleanupMaidState(maid.getUUID());
+            cleanupMaidTransientState(maid.getUUID());
+        } else if (event.getEntity() instanceof Cow cow) {
+            MaidRancherTask.removeCowCooldown(cow.getUUID());
         }
     }
 
@@ -94,7 +97,10 @@ public final class MaidDropCaptureEvents {
             return;
         }
         if (event.getEntity() instanceof EntityMaid maid) {
-            cleanupMaidState(maid.getUUID());
+            cleanupMaidTransientState(maid.getUUID());
+            MaidStripMinerTask.removeMaidOrigin(maid.getUUID());
+        } else if (event.getEntity() instanceof Cow cow) {
+            MaidRancherTask.removeCowCooldown(cow.getUUID());
         }
     }
 
@@ -131,10 +137,9 @@ public final class MaidDropCaptureEvents {
         MaidCrafterTask.clearRecipeCache();
     }
 
-    private static void cleanupMaidState(UUID maidId) {
+    private static void cleanupMaidTransientState(UUID maidId) {
         MaidStatusTracker.removeMaid(maidId);
         MaidStuckRecoveryBehavior.removeMaid(maidId);
-        MaidStripMinerTask.removeMaidOrigin(maidId);
         MaidLumberjackPlantTask.removeMaidPendingSpots(maidId);
     }
 

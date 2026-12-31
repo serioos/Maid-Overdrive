@@ -167,11 +167,13 @@ public final class BlockFilterHelper {
      * her custom workRadius setting so TLM's home-return AI never yanks her back early.
      */
     public static void syncHomeRadius(EntityMaid maid) {
+        if (!maid.isHomeModeEnable() || !maid.hasRestriction()) {
+            return;
+        }
         int custom = getFilterData(maid).getWorkRadius();
-        if (custom > 0 && maid.isHomeModeEnable() && maid.hasRestriction()) {
-            if ((int) maid.getRestrictRadius() != custom) {
-                maid.restrictTo(maid.getRestrictCenter(), custom);
-            }
+        int targetRadius = custom > 0 ? custom : Math.max(8, (int) maid.searchRadius());
+        if ((int) maid.getRestrictRadius() != targetRadius) {
+            maid.restrictTo(maid.getRestrictCenter(), targetRadius);
         }
     }
 
@@ -180,7 +182,11 @@ public final class BlockFilterHelper {
      * (in Home Mode), otherwise Touhou Little Maid's default search/restrict radius.
      */
     public static int getEffectiveWorkRadius(EntityMaid maid) {
-        int custom = getFilterData(maid).getWorkRadius();
+        return getEffectiveWorkRadius(maid, getFilterData(maid));
+    }
+
+    public static int getEffectiveWorkRadius(EntityMaid maid, BlockFilterData data) {
+        int custom = data.getWorkRadius();
         if (custom > 0 && maid.isHomeModeEnable()) {
             return custom;
         }
@@ -192,7 +198,11 @@ public final class BlockFilterHelper {
      * Checks whether pos lies inside the maid's active Home Mode work radius (or vanilla restriction).
      */
     public static boolean isWithinWorkArea(EntityMaid maid, BlockPos pos) {
-        int custom = getFilterData(maid).getWorkRadius();
+        return isWithinWorkArea(maid, pos, getFilterData(maid));
+    }
+
+    public static boolean isWithinWorkArea(EntityMaid maid, BlockPos pos, BlockFilterData data) {
+        int custom = data.getWorkRadius();
         if (custom > 0 && maid.isHomeModeEnable() && maid.hasRestriction()) {
             BlockPos center = maid.getRestrictCenter();
             int dx = pos.getX() - center.getX();

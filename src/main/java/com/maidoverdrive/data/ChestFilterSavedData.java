@@ -8,9 +8,6 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.ChestBlock;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.saveddata.SavedData;
 
 import java.util.*;
@@ -46,26 +43,12 @@ public class ChestFilterSavedData extends SavedData {
         if (pos == null) {
             return null;
         }
-        Optional<BlockPos> partner = getDoubleChestPartner(level, pos);
+        Optional<BlockPos> partner = MaidChestHelper.getDoubleChestPartner(level, pos);
         if (partner.isPresent()) {
             BlockPos other = partner.get();
             return pos.compareTo(other) <= 0 ? pos.immutable() : other.immutable();
         }
         return pos.immutable();
-    }
-
-    private static Optional<BlockPos> getDoubleChestPartner(Level level, BlockPos pos) {
-        if (pos == null || !level.isLoaded(pos)) {
-            return Optional.empty();
-        }
-        BlockState state = level.getBlockState(pos);
-        if (state.getBlock() instanceof ChestBlock && state.hasProperty(ChestBlock.TYPE)) {
-            ChestType type = state.getValue(ChestBlock.TYPE);
-            if (type != ChestType.SINGLE) {
-                return Optional.of(pos.relative(ChestBlock.getConnectedDirection(state)));
-            }
-        }
-        return Optional.empty();
     }
 
     public boolean hasAnyFilters() {
@@ -86,7 +69,7 @@ public class ChestFilterSavedData extends SavedData {
         if (direct != null && !direct.isEmpty()) {
             return direct;
         }
-        Optional<BlockPos> partner = getDoubleChestPartner(level, pos);
+        Optional<BlockPos> partner = MaidChestHelper.getDoubleChestPartner(level, pos);
         if (partner.isPresent()) {
             List<String> partnerFilter = filters.get(partner.get());
             if (partnerFilter != null && !partnerFilter.isEmpty()) {
@@ -101,7 +84,7 @@ public class ChestFilterSavedData extends SavedData {
             return;
         }
         BlockPos imm = pos.immutable();
-        Optional<BlockPos> partner = getDoubleChestPartner(level, imm);
+        Optional<BlockPos> partner = MaidChestHelper.getDoubleChestPartner(level, imm);
         BlockPos canonical = canonicalPos(level, imm);
 
         // Clear any stale entries on either half before writing to canonical
@@ -149,6 +132,24 @@ public class ChestFilterSavedData extends SavedData {
             }
             setDirty();
         }
+    }
+
+    /**
+     * Lazily prunes orphaned chest filter entries (e.g., containers destroyed by explosions or pistons).
+     */
+    public void pruneIfInvalid(ServerLevel level, BlockPos pos) {
+        if (pos == null || filters.isEmpty() || !level.isLoaded(pos)) {
+            return;
+        }
+        if (!MaidChestHelper.isStorageContainer(level.getBlockEntity(pos))) {
+            if (filters.remove(pos.immutable()) != null) {
+                setDirty();
+            }
+        }
+    }
+
+    public Set<BlockPos> getAllFilteredPositions() {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(filters.keySet()));
     }
 
     public static ChestFilterSavedData load(CompoundTag tag) {

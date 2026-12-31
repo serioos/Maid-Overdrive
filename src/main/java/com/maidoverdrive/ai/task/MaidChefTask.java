@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.entity.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
@@ -248,7 +249,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             if (stack.isEmpty() || !stack.getItem().isEdible()) {
                 continue;
             }
-            if (MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, stack)) {
+            BlockPos excludeIn = outChestPos.equals(inputChest) ? null : inputChest;
+            if (MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, stack, excludeIn)) {
                 return true;
             }
         }
@@ -268,7 +270,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             ItemStack simulated = maidInv.extractItem(i, stack.getCount(), true);
             if (simulated.isEmpty()) continue;
 
-            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, simulated);
+            BlockPos excludeIn = outChestPos.equals(inputChest) ? null : inputChest;
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, simulated, excludeIn);
             int inserted = simulated.getCount() - remainder.getCount();
             if (inserted > 0) {
                 maidInv.extractItem(i, inserted, false);
@@ -334,8 +337,9 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         }
 
         if (be instanceof AbstractFurnaceBlockEntity furnace) {
+            BlockPos excludeIn = outChestPos.equals(inputChest) ? null : inputChest;
             ItemStack output = furnace.getItem(2);
-            if (!output.isEmpty() && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, output)) {
+            if (!output.isEmpty() && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, output, excludeIn)) {
                 return true;
             }
             RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
@@ -343,7 +347,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
             ItemStack inputSlot = furnace.getItem(0);
 
             if (!fuelSlot.isEmpty() && ForgeHooks.getBurnTime(fuelSlot, recipeType) <= 0
-                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, fuelSlot)) {
+                    && MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outChestPos, fuelSlot, excludeIn)) {
                 return true;
             }
             boolean hasCookable = summary.hasCookableFor(recipeType);
@@ -389,12 +393,15 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         boolean outputBlocked = false;
         RecipeType<? extends AbstractCookingRecipe> recipeType = getRecipeTypeForFurnace(furnace);
 
+        BlockPos excludeIn = outChestPos.equals(inputChest) ? null : inputChest;
+
         // 1. Collect cooked output -> deposit into separate output chest (with overflow)
         ItemStack output = furnace.getItem(2);
         if (!output.isEmpty()) {
-            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, output.copy());
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, output.copy(), excludeIn);
             if (remainder.getCount() < output.getCount()) {
                 furnace.setItem(2, remainder);
+                furnace.getRecipesToAwardAndPopExperience(level, Vec3.atCenterOf(furnace.getBlockPos()));
                 acted = true;
             } else {
                 outputBlocked = true;
@@ -404,7 +411,7 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         // 2. Remove spent non-fuel item (e.g. empty bucket) -> output chest
         ItemStack fuel = furnace.getItem(1);
         if (!fuel.isEmpty() && ForgeHooks.getBurnTime(fuel, recipeType) <= 0) {
-            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, fuel.copy());
+            ItemStack remainder = MaidChestHelper.insertWithOverflow(level, maid, outChestPos, fuel.copy(), excludeIn);
             if (remainder.getCount() < fuel.getCount()) {
                 furnace.setItem(1, remainder);
                 fuel = remainder;

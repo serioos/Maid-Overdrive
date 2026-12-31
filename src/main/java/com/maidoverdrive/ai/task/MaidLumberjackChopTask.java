@@ -51,7 +51,11 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         return maid.getBrain().getMemory(InitEntities.TARGET_POS.get())
-                .map(tracker -> tracker.currentBlockPosition().closerToCenterThan(maid.getEyePosition(), REACH_DIST))
+                .map(tracker -> {
+                    BlockPos pos = tracker.currentBlockPosition();
+                    return pos.closerToCenterThan(maid.getEyePosition(), REACH_DIST)
+                            && AbstractGatheringMoveTask.hasDirectLineOfSight(level, maid, pos);
+                })
                 .orElse(false);
     }
 
@@ -88,7 +92,7 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                         if (!MaidChestHelper.hasEmptySlot(maid)) {
                             break;
                         }
-                        if (!level.isLoaded(logPos)) {
+                        if (!level.isLoaded(logPos) || !BlockFilterHelper.isWithinWorkArea(maid, logPos)) {
                             continue;
                         }
                         BlockState currentState = level.getBlockState(logPos);

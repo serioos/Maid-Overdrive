@@ -50,20 +50,22 @@ public final class MaidStatusRenderer {
         float yOffset = maid.getBbHeight() + 0.65F;
 
         poseStack.pushPose();
-        poseStack.translate(0.0D, yOffset, 0.0D);
-        poseStack.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
-        poseStack.scale(-0.022F, -0.022F, 0.022F);
+        try {
+            poseStack.translate(0.0D, yOffset, 0.0D);
+            poseStack.mulPose(mc.getEntityRenderDispatcher().cameraOrientation());
+            poseStack.scale(-0.022F, -0.022F, 0.022F);
 
-        Matrix4f matrix = poseStack.last().pose();
-        float textX = -font.width(label) / 2.0F;
-        int bgColor = 0xAA181A22;
+            Matrix4f matrix = poseStack.last().pose();
+            float textX = -font.width(label) / 2.0F;
+            int bgColor = 0xAA181A22;
 
-        font.drawInBatch(label, textX, 0.0F, status.getColor(), false,
-                matrix, buffer, Font.DisplayMode.SEE_THROUGH, bgColor, packedLight);
-        font.drawInBatch(label, textX, 0.0F, status.getColor(), false,
-                matrix, buffer, Font.DisplayMode.NORMAL, 0, packedLight);
-
-        poseStack.popPose();
+            font.drawInBatch(label, textX, 0.0F, status.getColor(), false,
+                    matrix, buffer, Font.DisplayMode.SEE_THROUGH, bgColor, packedLight);
+            font.drawInBatch(label, textX, 0.0F, status.getColor(), false,
+                    matrix, buffer, Font.DisplayMode.NORMAL, 0, packedLight);
+        } finally {
+            poseStack.popPose();
+        }
     }
 
     @SubscribeEvent

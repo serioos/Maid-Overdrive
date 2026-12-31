@@ -97,7 +97,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                 Optional<BlockPos> chestOpt = MaidChestHelper.findLinkedOrNearestChest(level, maid, radius);
                 if (chestOpt.isPresent()
                         && MaidChestHelper.containsMatchingWithOverflow(level, maid, chestOpt.get(),
-                                s -> s.is(ItemTags.SAPLINGS))) {
+                                TreeDetector::isSaplingStack)) {
                     this.targetPlantPos = chestOpt.get();
                     this.restockingSaplings = true;
                     return true;
@@ -140,17 +140,18 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         if (restockingSaplings) {
             return TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) < 0;
         }
-        return TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) >= 0;
+        return level.getBlockState(targetPlantPos).isAir()
+                && TreeDetector.findAnySaplingSlot(maid.getAvailableInv(true)) >= 0;
     }
 
     @Override
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetPlantPos == null || !level.isLoaded(targetPlantPos)) return;
 
-        if (targetPlantPos.closerToCenterThan(maid.position(), 3.5D)) {
+        if (targetPlantPos.closerToCenterThan(maid.getEyePosition(), 3.8D)) {
             if (restockingSaplings) {
                 ItemStack pulled = MaidChestHelper.extractMatchingWithOverflow(
-                        level, maid, targetPlantPos, s -> s.is(ItemTags.SAPLINGS), 16);
+                        level, maid, targetPlantPos, TreeDetector::isSaplingStack, 16);
                 if (!pulled.isEmpty()) {
                     ItemStack rem = MaidInventoryHelper.giveToMaid(maid, pulled);
                     if (!rem.isEmpty()) {
@@ -191,7 +192,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         IItemHandler inv = maid.getAvailableInv(true);
         for (int slot = 0; slot < inv.getSlots(); slot++) {
             ItemStack peek = inv.getStackInSlot(slot);
-            if (peek.isEmpty() || !peek.is(ItemTags.SAPLINGS)) {
+            if (peek.isEmpty() || !TreeDetector.isSaplingStack(peek)) {
                 continue;
             }
             if (!(peek.getItem() instanceof BlockItem blockItem)) {
@@ -223,22 +224,37 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
 
         Deque<BlockPos> pending = PENDING_SPOTS.get(maid.getUUID());
         if (pending != null && !pending.isEmpty()) {
-            while (!pending.isEmpty()) {
-                BlockPos spot = pending.pollFirst();
-                if (spot == null) continue;
-                if (!level.isLoaded(spot)) continue;
-                if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, spot, gameTime)) continue;
-                if (!BlockFilterHelper.isWithinWorkArea(maid, spot) || !isWithinOwnerFollowRange(maid, spot)) continue;
+            Iterator<BlockPos> it = pending.iterator();
+            while (it.hasNext()) {
+                BlockPos spot = it.next();
+                if (spot == null) {
+                    it.remove();
+                    continue;
+                }
+                if (!level.isLoaded(spot) || MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, spot, gameTime)) {
+                    continue;
+                }
+                if (!BlockFilterHelper.isWithinWorkArea(maid, spot) || !isWithinOwnerFollowRange(maid, spot)) {
+                    it.remove();
+                    continue;
+                }
                 if (isValidPendingSpot(level, spot, saplingState)) {
+                    it.remove();
                     return spot;
+                } else if (!level.getBlockState(spot).isAir()) {
+                    it.remove();
                 }
             }
         }
 
         BlockPos origin = maid.blockPosition();
         int horizRange = Math.min(16, Math.max(4, BlockFilterHelper.getEffectiveWorkRadius(maid)));
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        // Pre-collect existing saplings/logs/structures once per scan (O(V) instead of O(V * 196))
+        List<BlockPos> treeBlockers = new ArrayList<>();
+        List<BlockPos> structureBlockers = new ArrayList<>();
+        collectPlantBlockers(level, origin, horizRange + SAPLING_SPACING, treeBlockers, structureBlockers);
 
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int r = 1; r <= horizRange; r++) {
             for (int x = -r; x <= r; x++) {
                 for (int z = -r; z <= r; z++) {
@@ -254,7 +270,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
                         if (MaidStuckRecoveryBehavior.isTemporarilyBlacklisted(maid, cursor, gameTime)) {
                             continue;
                         }
-                        if (isValidOpenPlantSpot(level, cursor, saplingState)) {
+                        if (isValidOpenPlantSpot(level, cursor, saplingState, treeBlockers, structureBlockers)) {
                             return cursor.immutable();
                         }
                     }
@@ -272,36 +288,58 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
         return saplingState.canSurvive(level, pos);
     }
 
-    private boolean isValidOpenPlantSpot(ServerLevel level, BlockPos pos, BlockState saplingState) {
+    private void collectPlantBlockers(ServerLevel level, BlockPos origin, int scanRadius,
+                                      List<BlockPos> treeBlockers, List<BlockPos> structureBlockers) {
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        for (int dy = -4; dy <= 5; dy++) {
+            int y = origin.getY() + dy;
+            for (int dx = -scanRadius; dx <= scanRadius; dx++) {
+                int x = origin.getX() + dx;
+                for (int dz = -scanRadius; dz <= scanRadius; dz++) {
+                    int z = origin.getZ() + dz;
+                    probe.set(x, y, z);
+                    if (!level.isLoaded(probe)) continue;
+                    BlockState s = level.getBlockState(probe);
+                    if (s.isAir()) continue;
+                    if (s.is(BlockTags.SAPLINGS) || BlockFilterHelper.isLogLikeBlock(s)) {
+                        treeBlockers.add(probe.immutable());
+                    } else if (TreeDetector.isPlayerStructureBlock(s)) {
+                        structureBlockers.add(probe.immutable());
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean isValidOpenPlantSpot(ServerLevel level, BlockPos pos, BlockState saplingState,
+                                         List<BlockPos> treeBlockers, List<BlockPos> structureBlockers) {
         if (!level.isLoaded(pos)) return false;
         if (!level.getBlockState(pos).isAir()) return false;
         BlockState below = level.getBlockState(pos.below());
         if (!TreeDetector.isValidTreeGround(level, pos.below(), below)) return false;
         if (!saplingState.canSurvive(level, pos)) return false;
 
-        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
-        for (int y = 1; y <= 4; y++) {
-            probe.set(pos.getX(), pos.getY() + y, pos.getZ());
-            if (!level.isLoaded(probe) || !level.getBlockState(probe).getCollisionShape(level, probe).isEmpty()) {
+        int px = pos.getX(), py = pos.getY(), pz = pos.getZ();
+        for (BlockPos tb : treeBlockers) {
+            if (Math.abs(tb.getX() - px) <= SAPLING_SPACING
+                    && Math.abs(tb.getZ() - pz) <= SAPLING_SPACING
+                    && tb.getY() >= py - 1 && tb.getY() <= py + 2) {
+                return false;
+            }
+        }
+        for (BlockPos sb : structureBlockers) {
+            if (Math.abs(sb.getX() - px) <= 2
+                    && Math.abs(sb.getZ() - pz) <= 2
+                    && sb.getY() >= py - 1 && sb.getY() <= py + 2) {
                 return false;
             }
         }
 
-        for (int dx = -SAPLING_SPACING; dx <= SAPLING_SPACING; dx++) {
-            for (int dz = -SAPLING_SPACING; dz <= SAPLING_SPACING; dz++) {
-                for (int dy = -1; dy <= 2; dy++) {
-                    if (dx == 0 && dy == 0 && dz == 0) continue;
-                    probe.set(pos.getX() + dx, pos.getY() + dy, pos.getZ() + dz);
-                    if (!level.isLoaded(probe)) continue;
-                    BlockState s = level.getBlockState(probe);
-                    if (s.isAir()) continue;
-                    if (s.is(BlockTags.SAPLINGS) || BlockFilterHelper.isLogLikeBlock(s)) {
-                        return false;
-                    }
-                    if (Math.abs(dx) <= 2 && Math.abs(dz) <= 2 && TreeDetector.isPlayerStructureBlock(s)) {
-                        return false;
-                    }
-                }
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        for (int y = 1; y <= 4; y++) {
+            probe.set(px, py + y, pz);
+            if (!level.isLoaded(probe) || !level.getBlockState(probe).getCollisionShape(level, probe).isEmpty()) {
+                return false;
             }
         }
         return true;

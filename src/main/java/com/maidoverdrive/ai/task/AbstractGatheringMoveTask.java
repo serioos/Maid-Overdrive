@@ -4,7 +4,10 @@ import com.github.tartaricacid.touhoulittlemaid.entity.ai.brain.task.MaidMoveToB
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.MaidPathFindingBFS;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
+import com.maidoverdrive.ai.core.MaidSmartDepositBehavior;
 import com.maidoverdrive.config.MaidOverdriveConfig;
+import com.maidoverdrive.data.BlockFilterData;
+import com.maidoverdrive.mixin.MaidCheckRateTaskAccessor;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import net.minecraft.core.BlockPos;
@@ -38,7 +41,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     private ResourceKey<Level> lastWorkDim;
 
     protected AbstractGatheringMoveTask(float movementSpeed, double reachDistance) {
-        super(movementSpeed, MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get());
+        super(movementSpeed, 8);
         this.moveSpeed = movementSpeed;
         this.reachDistance = reachDistance;
     }
@@ -46,7 +49,9 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
         BlockFilterHelper.syncHomeRadius(maid);
-        return super.checkExtraStartConditions(worldIn, maid) && MaidChestHelper.hasEmptySlot(maid);
+        return super.checkExtraStartConditions(worldIn, maid)
+                && MaidChestHelper.hasEmptySlot(maid)
+                && !MaidSmartDepositBehavior.shouldPauseForDeposit(maid);
     }
 
     @Override
@@ -89,11 +94,12 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
         }
         this.lastWorkDim = worldIn.dimension();
 
-        MaidPathFindingBFS pathFinding = this.getOrCreateArrivalMap(worldIn, maid);
+        MaidPathFindingBFS pathFinding = null;
+        BlockFilterData filterData = BlockFilterHelper.getFilterData(maid);
         beforeSearch(worldIn, maid);
         try {
             BlockPos origin = getSearchOrigin(maid);
-            int horizontalRange = this.getHorizontalSearchRange(maid);
+            int horizontalRange = BlockFilterHelper.getEffectiveWorkRadius(maid, filterData);
             int verticalRange = MaidOverdriveConfig.SEARCH_VERTICAL_RANGE.get();
             BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
             BlockPos.MutableBlockPos standCursor = new BlockPos.MutableBlockPos();
@@ -106,7 +112,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                             if (!worldIn.isLoaded(cursor)) {
                                 continue;
                             }
-                            if (!BlockFilterHelper.isWithinWorkArea(maid, cursor)) {
+                            if (!BlockFilterHelper.isWithinWorkArea(maid, cursor, filterData)) {
                                 continue;
                             }
                             if (!isWithinOwnerFollowRange(maid, cursor)) {
@@ -117,6 +123,9 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                             }
                             if (!hasExposedFace(worldIn, cursor, standCursor)) {
                                 continue;
+                            }
+                            if (pathFinding == null) {
+                                pathFinding = this.getOrCreateArrivalMap(worldIn, maid);
                             }
                             BlockPos standPos = findReachableStandPos(worldIn, maid, pathFinding, cursor, standCursor);
                             if (standPos != null) {
@@ -131,7 +140,7 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                                 int nextDelay = MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get()
                                         ? MaidOverdriveConfig.AI_ACTIVE_RECHECK_TICKS.get()
                                         : 5;
-                                this.setNextCheckTickCount(nextDelay);
+                                ((MaidCheckRateTaskAccessor) this).maidoverdrive$setNextCheckTickCountRaw(nextDelay);
                                 return;
                             }
                         }
@@ -139,11 +148,13 @@ public abstract class AbstractGatheringMoveTask extends MaidMoveToBlockTask {
                 }
             }
             this.lastWorkPos = null;
-            // Apply idle backoff on empty scans so idle maids don't spam full-volume scans
-            this.setNextCheckTickCount(30);
+            // Apply raw idle backoff (bypassing MixinMaidCheckRateTask scaling) so idle maids don't spam scans
+            ((MaidCheckRateTaskAccessor) this).maidoverdrive$setNextCheckTickCountRaw(30);
         } finally {
             afterSearch();
-            this.clearCurrentArrivalMap(pathFinding);
+            if (pathFinding != null) {
+                this.clearCurrentArrivalMap(pathFinding);
+            }
         }
     }
 

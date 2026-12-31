@@ -8,6 +8,7 @@ import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.BlockFilterData.StripMinerConfig;
 import com.maidoverdrive.data.MaidStatus;
+import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidInventoryHelper;
@@ -55,6 +56,7 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
     private BlockPos currentSliceCenter = null;
     private boolean isBridgePlacement = false;
     private int scanCooldown = 0;
+    private int emptyScanStreak = 0;
     private int lastQuarryY = Integer.MAX_VALUE;
     private int lastTunnelD = 1;
 
@@ -108,18 +110,27 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
             BlockPos next = findNextQuarryBlock(level, maid, cfg.corner1().get(), cfg.corner2().get());
             if (next != null) {
                 this.targetBlock = next;
-                this.standTarget = next;
+                this.standTarget = findQuarryStandPos(level, maid, next);
                 this.currentSliceCenter = null;
                 this.isBridgePlacement = false;
+                this.emptyScanStreak = 0;
                 MaidStatusTracker.clearStatus(maid);
                 return true;
             }
             MaidStatusTracker.clearStatus(maid);
-            scanCooldown = 30;
+            this.emptyScanStreak = Math.min(3, this.emptyScanStreak + 1);
+            scanCooldown = this.emptyScanStreak == 1 ? 30 : (this.emptyScanStreak == 2 ? 60 : 100);
             return false;
         }
 
-        return findNextTunnelAction(level, maid, cfg);
+        boolean found = findNextTunnelAction(level, maid, data, cfg);
+        if (found) {
+            this.emptyScanStreak = 0;
+        } else {
+            this.emptyScanStreak = Math.min(3, this.emptyScanStreak + 1);
+            scanCooldown = this.emptyScanStreak == 1 ? 30 : (this.emptyScanStreak == 2 ? 60 : 100);
+        }
+        return found;
     }
 
     @Override
@@ -141,7 +152,8 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
     protected void tick(ServerLevel level, EntityMaid maid, long gameTime) {
         if (targetBlock == null) return;
 
-        if (targetBlock.closerToCenterThan(maid.getEyePosition(), 4.8D)) {
+        if (targetBlock.closerToCenterThan(maid.getEyePosition(), 4.8D)
+                && (isBridgePlacement || AbstractGatheringMoveTask.hasDirectLineOfSight(level, maid, targetBlock))) {
             if (isBridgePlacement) {
                 boolean placed = tryPlaceFillerBlock(level, maid, targetBlock);
                 if (!placed) {
@@ -276,6 +288,7 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                 cursor.set(x, layerY, z);
                 if (cursor.equals(underMaid)) continue;
                 if (!cursor.closerToCenterThan(maid.getEyePosition(), 4.8D)) continue;
+                if (!AbstractGatheringMoveTask.hasDirectLineOfSight(level, maid, cursor)) continue;
                 if (!MaidChestHelper.hasEmptySlot(maid)) return broken;
                 if (isMineableStripBlock(level, maid, cursor, fluidScratch)
                         && breakOneBlock(level, maid, cursor.immutable(), linkedChest)) {
@@ -286,9 +299,40 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
         return broken;
     }
 
-    private boolean findNextTunnelAction(ServerLevel level, EntityMaid maid, StripMinerConfig cfg) {
-        BlockPos origin = TUNNEL_ORIGINS.computeIfAbsent(maid.getUUID(), id ->
-                maid.hasRestriction() ? maid.getRestrictCenter().immutable() : maid.blockPosition().immutable());
+    private BlockPos findQuarryStandPos(ServerLevel level, EntityMaid maid, BlockPos target) {
+        BlockPos best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dz == 0 && dy == 0) continue;
+                    BlockPos cand = target.offset(dx, dy, dz);
+                    if (!level.isLoaded(cand)) continue;
+                    if (!level.getBlockState(cand).getCollisionShape(level, cand).isEmpty()) continue;
+                    if (!level.getBlockState(cand.above()).getCollisionShape(level, cand.above()).isEmpty()) continue;
+                    if (level.getBlockState(cand.below()).getCollisionShape(level, cand.below()).isEmpty()) continue;
+                    double d = cand.distSqr(maid.blockPosition());
+                    if (d < bestDistSq) {
+                        bestDistSq = d;
+                        best = cand;
+                    }
+                }
+            }
+        }
+        return best != null ? best : target;
+    }
+
+    private boolean findNextTunnelAction(ServerLevel level, EntityMaid maid, BlockFilterData data, StripMinerConfig cfg) {
+        BlockPos origin = cfg.tunnelOrigin().orElseGet(() -> {
+            BlockPos computed = TUNNEL_ORIGINS.computeIfAbsent(maid.getUUID(), id ->
+                    maid.hasRestriction() ? maid.getRestrictCenter().immutable() : maid.blockPosition().immutable());
+            if (OverdriveTaskDataKeys.BLOCK_FILTER != null) {
+                maid.setAndSyncData(OverdriveTaskDataKeys.BLOCK_FILTER,
+                        data.withStripMinerConfig(cfg.withTunnelOrigin(Optional.of(computed))));
+            }
+            return computed;
+        });
+        TUNNEL_ORIGINS.put(maid.getUUID(), origin);
 
         Direction forward = CARDINAL_DIRS[Math.floorMod(cfg.tunnelDirection(), 4)];
         Direction right = forward.getClockWise();
@@ -341,10 +385,11 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                     }
                 }
 
-                // 2. Plug lava/water directly exposed on walls or ceiling of this slice
+                // 2. Plug lava/water directly exposed inside this slice or on its immediate outer shell
                 if (bridgeHazards && plugFluids && hasFiller) {
-                    for (int side = -1; side <= 1; side++) {
-                        for (int dy = 0; dy <= 2; dy++) {
+                    for (int side = -2; side <= 2; side++) {
+                        for (int dy = 0; dy <= 3; dy++) {
+                            if (Math.abs(side) == 2 && dy == 3) continue;
                             cellCursor.set(sx + rx * side, oy + dy, sz + rz * side);
                             if (!level.isLoaded(cellCursor)) continue;
                             FluidState fs = level.getFluidState(cellCursor);
@@ -413,6 +458,7 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                 BlockPos adj = currentSliceCenter.relative(right, side).above(dy);
                 if (adj.equals(firstPos) || adj.equals(underMaid)) continue;
                 if (!adj.closerToCenterThan(maid.getEyePosition(), 4.8D)) continue;
+                if (!AbstractGatheringMoveTask.hasDirectLineOfSight(level, maid, adj)) continue;
                 if (isMineableStripBlock(level, maid, adj, fluidScratch)
                         && breakOneBlock(level, maid, adj, linkedChest)) {
                     broken++;

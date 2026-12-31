@@ -4,11 +4,11 @@ import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
-import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidInventoryHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.behavior.Behavior;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
@@ -21,7 +21,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.items.IItemHandler;
 
 /**
- * Applies Bone Meal to a target crop/sapling, pulling from the maid's inventory or linked chest.
+ * Applies Bone Meal to a target crop/sapling from the maid's inventory, or restocks Bone Meal
+ * physically when the target position is a storage container.
  */
 public class MaidGardenerBonemealTask extends Behavior<EntityMaid> {
     public MaidGardenerBonemealTask() {
@@ -42,20 +43,36 @@ public class MaidGardenerBonemealTask extends Behavior<EntityMaid> {
         maid.getBrain().getMemory(InitEntities.TARGET_POS.get()).ifPresent(tracker -> {
             BlockPos pos = tracker.currentBlockPosition();
             if (level.isLoaded(pos)) {
-                BlockState state = level.getBlockState(pos);
-                if (state.getBlock() instanceof BonemealableBlock bonemealable
-                        && bonemealable.isValidBonemealTarget(level, pos, state, false)) {
-                    ItemStack bonemeal = takeOneBonemeal(level, maid);
-                    if (!bonemeal.isEmpty()) {
-                        if (BoneMealItem.growCrop(bonemeal, level, pos)) {
-                            level.levelEvent(1505, pos, 0);
-                            maid.swing(InteractionHand.MAIN_HAND);
-                        } else {
-                            MaidStuckRecoveryBehavior.blacklistBriefly(maid, pos, gameTime);
+                if (MaidChestHelper.isStorageContainer(level.getBlockEntity(pos))) {
+                    // Physical restock at chest
+                    ItemStack pulled = MaidChestHelper.extractMatchingWithOverflow(
+                            level, maid, pos, s -> s.is(Items.BONE_MEAL), 16);
+                    if (!pulled.isEmpty()) {
+                        ItemStack rem = MaidInventoryHelper.giveToMaid(maid, pulled);
+                        if (!rem.isEmpty()) {
+                            rem = MaidChestHelper.insertWithOverflow(level, maid, pos, rem);
                         }
-                        // Return unused bonemeal if growCrop failed instead of voiding it
+                        if (!rem.isEmpty()) {
+                            MaidInventoryHelper.giveToMaidOrDrop(maid, rem);
+                        }
+                        maid.swing(InteractionHand.MAIN_HAND);
+                        maid.playSound(SoundEvents.CHEST_CLOSE, 0.5f, 1.1f);
+                    }
+                } else {
+                    BlockState state = level.getBlockState(pos);
+                    if (state.getBlock() instanceof BonemealableBlock bonemealable
+                            && bonemealable.isValidBonemealTarget(level, pos, state, false)) {
+                        ItemStack bonemeal = takeOneBonemealFromInventory(maid);
                         if (!bonemeal.isEmpty()) {
-                            MaidInventoryHelper.giveToMaidOrDrop(maid, bonemeal);
+                            if (BoneMealItem.growCrop(bonemeal, level, pos)) {
+                                level.levelEvent(1505, pos, 0);
+                                maid.swing(InteractionHand.MAIN_HAND);
+                            } else {
+                                MaidStuckRecoveryBehavior.blacklistBriefly(maid, pos, gameTime);
+                            }
+                            if (!bonemeal.isEmpty()) {
+                                MaidInventoryHelper.giveToMaidOrDrop(maid, bonemeal);
+                            }
                         }
                     }
                 }
@@ -65,16 +82,13 @@ public class MaidGardenerBonemealTask extends Behavior<EntityMaid> {
         });
     }
 
-    private ItemStack takeOneBonemeal(ServerLevel level, EntityMaid maid) {
+    private ItemStack takeOneBonemealFromInventory(EntityMaid maid) {
         IItemHandler inv = maid.getAvailableInv(true);
         for (int i = 0; i < inv.getSlots(); i++) {
             if (inv.getStackInSlot(i).is(Items.BONE_MEAL)) {
                 return inv.extractItem(i, 1, false);
             }
         }
-        return MaidChestHelper.findLinkedOrNearestChest(level, maid, Math.max(8, BlockFilterHelper.getEffectiveWorkRadius(maid)))
-                .flatMap(pos -> MaidChestHelper.getItemHandler(level, pos))
-                .map(chest -> MaidChestHelper.extractMatching(chest, s -> s.is(Items.BONE_MEAL), 1))
-                .orElse(ItemStack.EMPTY);
+        return ItemStack.EMPTY;
     }
 }

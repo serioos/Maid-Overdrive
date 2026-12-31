@@ -65,10 +65,10 @@ dependencies {
     // Use flatDir maven coordinates so ForgeGradle properly deobfuscates TLM from SRG -> Mojang mappings
     fileTree(dir: 'libs', include: ['*.jar']).files.each { File jarFile ->
         String baseName = jarFile.name.replaceFirst(/\.jar$/, '')
-        int dash = baseName.indexOf('-')
-        if (dash > 0) {
-            String modName = baseName.substring(0, dash)
-            String modVer = baseName.substring(dash + 1)
+        def matcher = (baseName =~ /^(.+?)-(\d.*)$/)
+        if (matcher.matches()) {
+            String modName = matcher[0][1]
+            String modVer = matcher[0][2]
             implementation fg.deobf("local:${modName}:${modVer}")
         } else {
             implementation fg.deobf("local:${baseName}:1.0")

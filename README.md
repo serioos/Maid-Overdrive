@@ -22,14 +22,16 @@
 | **Lighter** | Torches (inv or linked chest) | Patrols her Home Mode area (or follows you while mining) and places torches whenever block light drops below the configured threshold. |
 | **Strip-Miner / Quarry** | Pickaxe | Excavates clean 3x3 strip-mine tunnels (optionally bridging lava/caves) or clears a wand-marked 3D Quarry bounding box top-down. |
 | **Rancher** | Linked or nearby chest | Breeds animals up to a configurable species cap, shears sheep, milks cows, collects nearby eggs/feathers, and optionally butchers excess adults down to `keepCount` (preferring Looting). |
-| **Sorter** | Linked Input + Output chests | Moves items from a linked Input Chest into multiple linked Output Chests using explicit item/mod/tag rules or NBT-aware auto-matching. |
-| **Crafter** | Linked Input + Output chest | Pulls ingredients from her linked chest, crafts up to 3 configured recipes (with proper container leftovers), and outputs into her overflow/adjacent chest. |
+| **Sorter** | Linked Input + filtered/linked Output chests | Moves items from a linked Input Chest into wand-filtered chests within her work radius (Left-Click chests with the Binding Wand) or manually linked Output Chests using explicit item/mod/tag rules or NBT-aware auto-matching. |
+| **Crafter** | Linked Input + Output chest | Pulls ingredients from her linked chest and adjacent chests (supporting chained recipes), crafts her configured recipes (with proper container leftovers), and outputs into her overflow/adjacent chest. |
 | **Trader** | Linked Input + Output chest | Pulls payment items from her linked chest, trades with nearby idle Villagers for configured target items, and deposits purchases into her overflow/adjacent chest. |
 
 ### 3. Configuring Blocks & Linking Chests (Two Easy Ways)
 1. **Native Task Config GUI**: Open a maid's inventory and click the **Task Config** tab to use the visual Block & Item Pickers, toggle Whitelist/Blacklist, Vein/Tree/Replant/Deposit/Overflow modes, adjust Home Mode work radius, apply presets, or Copy/Paste full maid configurations.
 2. **Maid Binding Wand** (`Stick` + `Iron Ingot` + `Amethyst Shard`):
-   - **Shift + Right-Click Air** -> Cycles bind mode (Primary Chest / Overflow-Output Chest / Quarry Corners).
+   - **Left-Click a Chest/Barrel** -> Opens the Chest Filter picker to assign Sorter item filters directly to that container.
+   - **Shift + Right-Click Air** -> Cycles bind mode (Primary Chest / Overflow-Output Chest / Quarry Corners / Chest Filter Copy-Paste).
+   - **In Chest Filter Copy-Paste Mode** -> Shift + Right-Click a filtered chest to copy its filter; Right-Click any other chest(s) to paste it.
    - **Shift + Right-Click a Chest/Barrel** -> Copies container coordinates (same-dimension validated).
    - **Shift + Right-Click any Block** -> Copies that block's ID (or marks Quarry Corner 1 / Corner 2).
    - **Shift + Right-Click an owned Maid** -> Copies her full Maid Overdrive config onto the wand.

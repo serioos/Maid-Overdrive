@@ -21,6 +21,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -106,6 +107,34 @@ public class MaidBindingWandItem extends Item {
         };
     }
 
+    private static void clearSupersededModeData(CompoundTag tag, String newMode) {
+        if (!MODE_CHEST.equals(newMode)) {
+            tag.remove(TAG_CHEST_X);
+            tag.remove(TAG_CHEST_Y);
+            tag.remove(TAG_CHEST_Z);
+        }
+        if (!MODE_BLOCK.equals(newMode)) {
+            tag.remove(TAG_BLOCK_ID);
+        }
+        if (!MODE_QUARRY.equals(newMode)) {
+            tag.remove(TAG_C1_X);
+            tag.remove(TAG_C1_Y);
+            tag.remove(TAG_C1_Z);
+            tag.remove(TAG_C2_X);
+            tag.remove(TAG_C2_Y);
+            tag.remove(TAG_C2_Z);
+            tag.remove(TAG_HAS_C1);
+            tag.remove(TAG_HAS_C2);
+        }
+        if (!MODE_CONFIG.equals(newMode)) {
+            tag.remove(TAG_COPIED_CONFIG);
+            tag.remove(TAG_COPIED_FROM);
+        }
+        if (!MODE_CHEST.equals(newMode) && !MODE_QUARRY.equals(newMode)) {
+            tag.remove(TAG_DIM);
+        }
+    }
+
     private static boolean isWrongDimension(CompoundTag tag, Level targetLevel) {
         if (!tag.contains(TAG_DIM, Tag.TAG_STRING)) {
             return false;
@@ -154,6 +183,10 @@ public class MaidBindingWandItem extends Item {
         }
 
         if (!level.isClientSide && level instanceof ServerLevel serverLevel) {
+            if (!(player instanceof ServerPlayer serverPlayer)
+                    || !MaidChestHelper.canPlayerAccessContainer(serverPlayer, serverLevel, pos)) {
+                return InteractionResult.FAIL;
+            }
             if (player.isShiftKeyDown()) {
                 // Copy chest filter onto the wand
                 List<String> filter = ChestFilterSavedData.get(serverLevel).getFilter(serverLevel, pos);
@@ -231,6 +264,7 @@ public class MaidBindingWandItem extends Item {
 
             // Quarry corner marking mode
             if (TARGET_QUARRY.equals(bindTarget)) {
+                clearSupersededModeData(tag, MODE_QUARRY);
                 tag.putString(TAG_MODE, MODE_QUARRY);
                 boolean dimMismatch = tag.contains(TAG_DIM, Tag.TAG_STRING) && !currentDim.equals(tag.getString(TAG_DIM));
                 if (!tag.getBoolean(TAG_HAS_C1) || tag.getBoolean(TAG_HAS_C2) || dimMismatch) {
@@ -260,6 +294,7 @@ public class MaidBindingWandItem extends Item {
             BlockEntity be = level.getBlockEntity(pos);
             boolean isContainer = MaidChestHelper.isStorageContainer(be);
             if (isContainer) {
+                clearSupersededModeData(tag, MODE_CHEST);
                 tag.putString(TAG_MODE, MODE_CHEST);
                 tag.putString(TAG_DIM, currentDim);
                 tag.putInt(TAG_CHEST_X, pos.getX());
@@ -273,6 +308,7 @@ public class MaidBindingWandItem extends Item {
                 BlockState state = level.getBlockState(pos);
                 ResourceLocation blockKey = ForgeRegistries.BLOCKS.getKey(state.getBlock());
                 if (blockKey != null) {
+                    clearSupersededModeData(tag, MODE_BLOCK);
                     tag.putString(TAG_MODE, MODE_BLOCK);
                     tag.putString(TAG_BLOCK_ID, blockKey.toString().toLowerCase(Locale.ROOT));
                     player.displayClientMessage(
@@ -307,6 +343,7 @@ public class MaidBindingWandItem extends Item {
             CompoundTag tag = stack.getOrCreateTag();
             Optional<Tag> encoded = BlockFilterData.CODEC.encodeStart(NbtOps.INSTANCE, current).result();
             if (encoded.isPresent() && encoded.get() instanceof CompoundTag cfgTag) {
+                clearSupersededModeData(tag, MODE_CONFIG);
                 tag.putString(TAG_MODE, MODE_CONFIG);
                 tag.put(TAG_COPIED_CONFIG, cfgTag);
                 tag.putString(TAG_COPIED_FROM, maid.getDisplayName().getString());
@@ -455,6 +492,11 @@ public class MaidBindingWandItem extends Item {
                 player.displayClientMessage(
                         Component.translatable("message.maidoverdrive.wand.block_removed",
                                 blockId, maid.getDisplayName()).withStyle(ChatFormatting.GOLD),
+                        true);
+            } else if (list.size() >= BlockFilterData.MAX_ENTRIES) {
+                player.displayClientMessage(
+                        Component.translatable("gui.maidoverdrive.picker.tooltip.limit_reached")
+                                .withStyle(ChatFormatting.RED),
                         true);
             } else {
                 list.add(blockId);
