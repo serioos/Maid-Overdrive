@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Verify Touhou Little Maid JAR in libs/
         run: |
@@ -21,21 +21,22 @@ jobs:
           fi
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
 
       - name: Set up Gradle 8.5
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.5'
+          cache-provider: basic
 
       - name: Build Forge Mod JAR
         run: gradle build --no-daemon --stacktrace
 
       - name: Upload Built Mod JAR
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: maidoverdrive-1.20.1-forge-jar
           path: build/libs/*.jar
