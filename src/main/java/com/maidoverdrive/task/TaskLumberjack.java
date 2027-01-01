@@ -5,7 +5,6 @@ import com.github.tartaricacid.touhoulittlemaid.init.InitSounds;
 import com.github.tartaricacid.touhoulittlemaid.util.SoundUtil;
 import com.maidoverdrive.MaidOverdriveMod;
 import com.maidoverdrive.ai.task.MaidLumberjackChopTask;
-import com.maidoverdrive.ai.task.MaidLumberjackFallenTreeTask;
 import com.maidoverdrive.ai.task.MaidLumberjackMoveTask;
 import com.maidoverdrive.ai.task.MaidLumberjackPlantTask;
 import com.maidoverdrive.util.BlockFilterHelper;
@@ -44,7 +43,6 @@ public class TaskLumberjack extends AbstractFilterableTask {
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
         return Lists.newArrayList(
-                Pair.of(4, new MaidLumberjackFallenTreeTask()),
                 Pair.of(5, new MaidLumberjackMoveTask(0.65f)),
                 Pair.of(6, new MaidLumberjackChopTask()),
                 Pair.of(7, new MaidLumberjackPlantTask())

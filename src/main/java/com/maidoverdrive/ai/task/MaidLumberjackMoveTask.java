@@ -22,8 +22,7 @@ public class MaidLumberjackMoveTask extends AbstractGatheringMoveTask {
 
     @Override
     protected boolean checkExtraStartConditions(ServerLevel worldIn, EntityMaid maid) {
-        return super.checkExtraStartConditions(worldIn, maid) && MaidToolHelper.hasUsableAxe(maid)
-                && !MaidLumberjackFallenTreeTask.hasWork(worldIn, maid);
+        return super.checkExtraStartConditions(worldIn, maid) && MaidToolHelper.hasUsableAxe(maid);
     }
 
     @Override
