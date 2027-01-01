@@ -1,6 +1,5 @@
 package com.maidoverdrive.ai.task;
 
-import com.maidoverdrive.util.MaidPermissions;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
@@ -26,8 +25,6 @@ import net.minecraftforge.items.IItemHandler;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * Fells a verified natural vanilla or modded tree top-down (pausing when inventory is full)
@@ -38,27 +35,6 @@ import java.util.WeakHashMap;
 public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
     public static final double REACH_DIST = 4.5D;
     private static final int MAX_SAPLINGS_PER_TREE = 4;
-    private static final int MAX_BRANCH_REACH = 16;
-    private static final long RESUME_TICKS = 6000L;
-
-    /** A tree left half done (full backpack or no axe): what is still standing and what is already down. */
-    private record Unfinished(Block logBlock, List<BlockPos> remaining, List<BlockPos> felled, long expires) {}
-
-    private static final Map<EntityMaid, Unfinished> UNFINISHED = new WeakHashMap<>();
-
-    /** The logs a maid still has to come back for; empty once they are gone or after five minutes. */
-    static List<BlockPos> unfinishedLogs(ServerLevel level, EntityMaid maid) {
-        Unfinished tree = UNFINISHED.get(maid);
-        if (tree == null) {
-            return List.of();
-        }
-        if (level.getGameTime() > tree.expires() || tree.remaining().stream()
-                .noneMatch(p -> level.getBlockState(p).is(tree.logBlock()))) {
-            UNFINISHED.remove(maid);
-            return List.of();
-        }
-        return tree.remaining();
-    }
 
     private enum ReplantResult {
         PLANTED,
@@ -111,33 +87,18 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
                 BlockPos linkedChest = BlockFilterHelper.getFilterData(maid).getLinkedChest().orElse(null);
 
                 if (profile.isVeinMode()) {
-                    List<BlockPos> treeLogs;
-                    if (unfinishedLogs(level, maid).contains(targetPos)) {
-                        Unfinished tree = UNFINISHED.remove(maid);
-                        treeLogs = tree.remaining();
-                        felledPositions.addAll(tree.felled());
-                    } else {
-                        treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
-                    }
+                    List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
                     for (BlockPos logPos : treeLogs) {
-                        // Take the whole tree, even where it reaches past the work area. The horizontal cap stops a run through a dense forest.
-                        if (!level.isLoaded(logPos)
-                                || Math.abs(logPos.getX() - targetPos.getX()) > MAX_BRANCH_REACH
-                                || Math.abs(logPos.getZ() - targetPos.getZ()) > MAX_BRANCH_REACH) {
+                        if (!MaidChestHelper.hasEmptySlot(maid)) {
+                            break;
+                        }
+                        if (!level.isLoaded(logPos) || !BlockFilterHelper.isWithinWorkArea(maid, logPos)) {
                             continue;
                         }
                         BlockState currentState = level.getBlockState(logPos);
-                        if (currentState.isAir()) {
-                            continue;
-                        }
-                        if (!MaidChestHelper.hasEmptySlot(maid)) {
-                            rememberUnfinished(level, maid, logBlock, treeLogs, logPos, felledPositions);
-                            break;
-                        }
                         if (!MaidToolHelper.isUsableTool(maid.getMainHandItem(), MaidToolHelper::isAxe)
                                 || !MaidToolHelper.canToolHarvest(maid.getMainHandItem(), currentState)) {
                             if (!MaidToolHelper.equipBestToolForBlock(maid, currentState, MaidToolHelper::isAxe)) {
-                                rememberUnfinished(level, maid, logBlock, treeLogs, logPos, felledPositions);
                                 break;
                             }
                         }
@@ -207,13 +168,6 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
         });
     }
 
-    private static void rememberUnfinished(ServerLevel level, EntityMaid maid, Block logBlock,
-                                           List<BlockPos> treeLogs, BlockPos next, List<BlockPos> felled) {
-        List<BlockPos> remaining = new ArrayList<>(treeLogs.subList(treeLogs.indexOf(next), treeLogs.size()));
-        UNFINISHED.put(maid, new Unfinished(logBlock, remaining, new ArrayList<>(felled),
-                level.getGameTime() + RESUME_TICKS));
-    }
-
     private ReplantResult tryReplantSapling(ServerLevel level, EntityMaid maid, BlockPos plantPos,
                                             Block logBlock, boolean allowAnyFallback) {
         IItemHandler inv = maid.getAvailableInv(true);
@@ -233,7 +187,7 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
         if (extracted.isEmpty()) {
             return ReplantResult.NO_SAPLING;
         }
-        if (MaidPermissions.placeBlock(level, maid, plantPos, saplingState)) {
+        if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
             level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
                     SoundSource.BLOCKS, 0.8f, 1.0f);
             maid.swing(InteractionHand.MAIN_HAND);

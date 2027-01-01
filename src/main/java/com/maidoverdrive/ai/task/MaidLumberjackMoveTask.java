@@ -45,11 +45,6 @@ public class MaidLumberjackMoveTask extends AbstractGatheringMoveTask {
         if (!maid.canDestroyBlock(pos)) {
             return false;
         }
-        // A half-chopped tree comes first, even if what is left has no leaves to identify it
-        java.util.List<BlockPos> unfinished = MaidLumberjackChopTask.unfinishedLogs(worldIn, maid);
-        if (!unfinished.isEmpty()) {
-            return unfinished.contains(pos);
-        }
         TaskFilterProfile profile = this.cachedProfile != null ? this.cachedProfile : BlockFilterHelper.getProfile(maid);
         return TreeDetector.isNaturalTreeLog(worldIn, profile, pos, this.rejectedLogs);
     }

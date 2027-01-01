@@ -8,9 +8,6 @@ import com.maidoverdrive.data.MaidStatus;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidChestHelper;
 import com.maidoverdrive.util.MaidInventoryHelper;
-import com.maidoverdrive.util.MaidSettings;
-import net.minecraft.network.chat.Component;
-import java.util.WeakHashMap;
 import com.maidoverdrive.util.MaidStatusTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
@@ -58,13 +55,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         }
     };
 
-    /** The ingredient each crafter is waiting for, shown in the household menu. */
-    private static final Map<EntityMaid, Component> MISSING = new WeakHashMap<>();
-
-    public static Component missingFor(EntityMaid maid) {
-        return MISSING.getOrDefault(maid, Component.empty());
-    }
-
     private BlockPos inputChestPos = null;
     private BlockPos outputChestPos = null;
     private CraftingRecipe readyRecipe = null;
@@ -96,9 +86,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
     @Override
     protected boolean checkExtraStartConditions(ServerLevel level, EntityMaid maid) {
         BlockFilterHelper.syncHomeRadius(maid);
-        if (MaidSupplyRunTask.isRunning(maid)) {
-            return false;
-        }
         if (scanCooldown > 0) {
             scanCooldown--;
             return false;
@@ -136,9 +123,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         int maxRecipes = MaidOverdriveConfig.CRAFTER_MAX_RECIPES.get();
         int limit = Math.min(configured.size(), maxRecipes);
         boolean sawChestFull = false;
-        int stock = MaidSettings.stockTarget(maid);
-        Component missing = null;
-        MISSING.remove(maid);
 
         for (int i = 0; i < limit; i++) {
             String targetId = configured.get(i);
@@ -146,13 +130,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             for (CraftingRecipe recipe : matchingRecipes) {
                 ItemStack result = recipe.getResultItem(level.registryAccess());
                 if (result.isEmpty()) continue;
-                if (isStocked(level, inPos, outPos, result, stock)) continue;
-                if (!canCraftOnce(level, inputHandlers, recipe)) {
-                    if (stock > 0 && missing == null) {
-                        missing = firstMissing(inputHandlers, recipe);
-                    }
-                    continue;
-                }
+                if (!canCraftOnce(level, inputHandlers, recipe)) continue;
                 if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outPos, result, inPos)) {
                     sawChestFull = true;
                     continue;
@@ -166,12 +144,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         }
         if (sawChestFull) {
             MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
-        } else if (missing != null) {
-            MISSING.put(maid, missing);
-            MaidStatusTracker.setStatus(maid, MaidStatus.NO_SUPPLIES);
-        } else if (stock > 0) {
-            // Everything is stocked
-            MaidStatusTracker.clearStatus(maid);
         }
         return false;
     }
@@ -202,8 +174,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                     ItemStack previewResult = readyRecipe.getResultItem(level.registryAccess());
                     if (previewResult.isEmpty()) break;
                     if (!canCraftOnce(level, inputHandlers, readyRecipe)) break;
-                    if (isStocked(level, inputChestPos, outputChestPos, previewResult,
-                            MaidSettings.stockTarget(maid))) break;
                     if (!MaidChestHelper.canInsertAtLeastOneWithOverflow(level, maid, outputChestPos, previewResult, inputChestPos)) {
                         MaidStatusTracker.setStatus(maid, MaidStatus.CHEST_FULL);
                         break;
@@ -253,55 +223,6 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
         inputChestPos = null;
         outputChestPos = null;
         readyRecipe = null;
-    }
-
-    /** Counts the output chest and the chests touching it, leaving out the input chest. */
-    private static boolean isStocked(ServerLevel level, BlockPos inPos, BlockPos outPos,
-                                     ItemStack result, int target) {
-        if (target <= 0) {
-            return false;
-        }
-        List<IItemHandler> shelves = new ArrayList<>();
-        MaidChestHelper.getItemHandler(level, outPos).ifPresent(shelves::add);
-        for (BlockPos adj : MaidChestHelper.findAdjacentChests(level, outPos)) {
-            if (!adj.equals(inPos)) {
-                MaidChestHelper.getItemHandler(level, adj).ifPresent(shelves::add);
-            }
-        }
-        int count = 0;
-        for (IItemHandler shelf : shelves) {
-            for (int slot = 0; slot < shelf.getSlots(); slot++) {
-                ItemStack stack = shelf.getStackInSlot(slot);
-                if (stack.is(result.getItem())) {
-                    count += stack.getCount();
-                }
-            }
-        }
-        return count >= target;
-    }
-
-    /** Names an ingredient that is absent, or the first one if there is only too little. */
-    private static Component firstMissing(List<IItemHandler> chests, CraftingRecipe recipe) {
-        Ingredient fallback = null;
-        for (Ingredient ingredient : recipe.getIngredients()) {
-            if (ingredient.isEmpty() || ingredient.getItems().length == 0) {
-                continue;
-            }
-            if (fallback == null) {
-                fallback = ingredient;
-            }
-            boolean found = false;
-            for (IItemHandler chest : chests) {
-                for (int slot = 0; slot < chest.getSlots() && !found; slot++) {
-                    ItemStack stack = chest.getStackInSlot(slot);
-                    found = !stack.isEmpty() && !MaidInventoryHelper.isPrecious(stack) && ingredient.test(stack);
-                }
-            }
-            if (!found) {
-                return ingredient.getItems()[0].getHoverName();
-            }
-        }
-        return fallback == null ? null : fallback.getItems()[0].getHoverName();
     }
 
     private record CraftResult(ItemStack output, List<ItemStack> leftovers) {}
@@ -402,7 +323,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                 for (int i = 0; i < counts.length; i++) {
                     if (counts[i] <= 0) continue;
                     ItemStack stack = chest.getStackInSlot(i);
-                    if (!MaidInventoryHelper.isPrecious(stack) && ing.test(stack)) {
+                    if (ing.test(stack)) {
                         counts[i]--;
                         grid.setItem(item.gridSlot(), stack.copyWithCount(1));
                         matched = true;
@@ -440,7 +361,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             for (IItemHandler chest : chests) {
                 for (int i = 0; i < chest.getSlots(); i++) {
                     ItemStack stack = chest.getStackInSlot(i);
-                    if (!stack.isEmpty() && !MaidInventoryHelper.isPrecious(stack) && ing.test(stack)) {
+                    if (!stack.isEmpty() && ing.test(stack)) {
                         ItemStack extracted = chest.extractItem(i, 1, false);
                         if (!extracted.isEmpty()) {
                             consumed.add(new ConsumedItem(chest, extracted));

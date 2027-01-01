@@ -1,6 +1,5 @@
 package com.maidoverdrive.ai.task;
 
-import com.maidoverdrive.util.MaidJobLog;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
@@ -195,7 +194,6 @@ public class MaidTraderTask extends Behavior<EntityMaid> {
 
             // notifyTrade increments offer uses, grants villager XP, and handles restock/level-up
             villager.notifyTrade(offer);
-            MaidJobLog.record(maid, 1);
 
             // Deposit bought item directly into output chest (excluding inputChestPos from overflow)
             ItemStack rem = MaidChestHelper.insertWithOverflow(level, maid, outputChestPos, result, inputChestPos);

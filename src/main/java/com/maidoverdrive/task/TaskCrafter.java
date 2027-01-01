@@ -40,7 +40,6 @@ public class TaskCrafter extends AbstractFilterableTask {
     @Override
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> createBrainTasks(EntityMaid maid) {
         return Lists.newArrayList(
-                Pair.of(4, new com.maidoverdrive.ai.task.MaidSupplyRunTask()),
                 Pair.of(5, new MaidCrafterTask())
         );
     }

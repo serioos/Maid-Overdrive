@@ -1,10 +1,5 @@
 package com.maidoverdrive.item;
 
-import com.maidoverdrive.network.HouseholdReportPacket;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.level.ClipContext;
-import com.maidoverdrive.util.MaidStatusTracker;
-import com.maidoverdrive.data.MaidStatus;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
@@ -15,7 +10,11 @@ import com.maidoverdrive.data.ChestFilterSavedData;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
 import com.maidoverdrive.task.TaskSorter;
 import com.maidoverdrive.util.BlockFilterHelper;
+import com.maidoverdrive.gui.ClientScreenOpener;
+import com.maidoverdrive.network.OpenMaidManagementPacket;
 import com.maidoverdrive.util.MaidChestHelper;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -67,10 +66,10 @@ public class MaidBindingWandItem extends Item {
     private static final String MODE_QUARRY = "quarry";
     private static final String MODE_CONFIG = "config";
 
-    private static final String TARGET_PRIMARY = "primary";
-    private static final String TARGET_OVERFLOW = "overflow";
-    private static final String TARGET_QUARRY = "quarry";
-    private static final String TARGET_CHEST_FILTER = "chest_filter";
+    public static final String TARGET_PRIMARY = "primary";
+    public static final String TARGET_OVERFLOW = "overflow";
+    public static final String TARGET_QUARRY = "quarry";
+    public static final String TARGET_CHEST_FILTER = "chest_filter";
 
     private static final String TAG_CHEST_X = "ChestX";
     private static final String TAG_CHEST_Y = "ChestY";
@@ -100,16 +99,28 @@ public class MaidBindingWandItem extends Item {
         return super.canAttackBlock(state, level, pos, player);
     }
 
-    private String getBindTarget(ItemStack stack) {
-        CompoundTag tag = stack.getTag();
-        if (tag == null || !tag.contains(TAG_BIND_TARGET)) {
-            return TARGET_PRIMARY;
-        }
-        String raw = tag.getString(TAG_BIND_TARGET);
+    public static String sanitizeBindTarget(String raw) {
+        if (raw == null) return TARGET_PRIMARY;
         return switch (raw) {
             case TARGET_PRIMARY, TARGET_OVERFLOW, TARGET_QUARRY, TARGET_CHEST_FILTER -> raw;
             default -> TARGET_PRIMARY;
         };
+    }
+
+    public static String getBindTargetStatic(ItemStack stack) {
+        CompoundTag tag = stack.getTag();
+        if (tag == null || !tag.contains(TAG_BIND_TARGET)) {
+            return TARGET_PRIMARY;
+        }
+        return sanitizeBindTarget(tag.getString(TAG_BIND_TARGET));
+    }
+
+    public static void setBindTarget(ItemStack stack, String target) {
+        stack.getOrCreateTag().putString(TAG_BIND_TARGET, sanitizeBindTarget(target));
+    }
+
+    private String getBindTarget(ItemStack stack) {
+        return getBindTargetStatic(stack);
     }
 
     private static void clearSupersededModeData(CompoundTag tag, String newMode) {
@@ -155,32 +166,18 @@ public class MaidBindingWandItem extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (player.isShiftKeyDown()) {
-            if (!level.isClientSide) {
-                CompoundTag tag = stack.getOrCreateTag();
+            if (level.isClientSide) {
                 String current = getBindTarget(stack);
-                String next = switch (current) {
-                    case TARGET_PRIMARY -> TARGET_OVERFLOW;
-                    case TARGET_OVERFLOW -> TARGET_QUARRY;
-                    case TARGET_QUARRY -> TARGET_CHEST_FILTER;
-                    default -> TARGET_PRIMARY;
-                };
-                tag.putString(TAG_BIND_TARGET, next);
-                player.displayClientMessage(
-                        Component.translatable("message.maidoverdrive.wand.target." + next)
-                                .withStyle(ChatFormatting.LIGHT_PURPLE),
-                        true);
+                DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                        () -> () -> ClientScreenOpener.openWandRadialMenu(current));
+            }
+            return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
+        } else {
+            if (!level.isClientSide && player instanceof ServerPlayer sp && level instanceof ServerLevel sl) {
+                OpenMaidManagementPacket.sendToPlayer(sp, sl, false);
             }
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
-        if (getPlayerPOVHitResult(level, player, ClipContext.Fluid.NONE).getType() != HitResult.Type.MISS) {
-            return InteractionResultHolder.pass(stack);
-        }
-        if (!level.isClientSide) {
-            if (player instanceof ServerPlayer serverPlayer) {
-                HouseholdReportPacket.send(serverPlayer, false);
-            }
-        }
-        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
 
     @Override
@@ -571,6 +568,5 @@ public class MaidBindingWandItem extends Item {
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help4").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help5").withStyle(ChatFormatting.AQUA));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help6").withStyle(ChatFormatting.AQUA));
-        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help7").withStyle(ChatFormatting.AQUA));
     }
 }

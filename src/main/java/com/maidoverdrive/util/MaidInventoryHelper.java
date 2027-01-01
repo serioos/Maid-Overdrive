@@ -1,6 +1,5 @@
 package com.maidoverdrive.util;
 
-import net.minecraft.nbt.CompoundTag;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -15,17 +14,6 @@ import org.jetbrains.annotations.Nullable;
  * with safe world-drop fallbacks so items are never silently voided.
  */
 public final class MaidInventoryHelper {
-
-    /** Named, enchanted or filled items that no job may use up. */
-    public static boolean isPrecious(ItemStack stack) {
-        if (stack.hasCustomHoverName() || stack.isEnchanted()) {
-            return true;
-        }
-        CompoundTag tag = stack.getTag();
-        return tag != null && (tag.contains("StoredEnchantments")
-                || tag.contains("BlockEntityTag") || tag.contains("Items"));
-    }
-
 
     /**
      * Inserts stack directly into the maid's backpack first, then her general inventory.

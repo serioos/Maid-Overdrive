@@ -14,15 +14,33 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.BooleanValue ENABLE_TOOL_RESTOCK_FROM_CHEST;
     public static final ForgeConfigSpec.IntValue TOOL_PROTECT_DURABILITY;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_DEPOSIT;
-    public static final ForgeConfigSpec.IntValue TEA_BREAK_MINUTES;
-    public static final ForgeConfigSpec.BooleanValue EVENING_REPORT;
-    public static final ForgeConfigSpec.BooleanValue KEEPSAKES;
     public static final ForgeConfigSpec.DoubleValue AUTO_DEPOSIT_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue ENABLE_MULTI_CHEST_OVERFLOW;
     public static final ForgeConfigSpec.BooleanValue ENABLE_LUMBERJACK_SAPLING_RESTOCK;
     public static final ForgeConfigSpec.BooleanValue ENABLE_DIRECT_DROP_CAPTURE;
     public static final ForgeConfigSpec.BooleanValue ENABLE_STUCK_RECOVERY;
     public static final ForgeConfigSpec.DoubleValue AUTO_ATTACK_RANGE;
+
+    // Performance: Smart Sleep & LOD Throttling (Update 2.0)
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SMART_SLEEP;
+    public static final ForgeConfigSpec.IntValue SMART_SLEEP_MAX_BACKOFF_MULTIPLIER;
+    public static final ForgeConfigSpec.IntValue SMART_SLEEP_MAX_TICKS;
+    public static final ForgeConfigSpec.IntValue LOD_COSMETIC_DISTANCE;
+
+    // Social, Personalities & Living Household (Update 2.0)
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SOCIAL_SYSTEMS;
+    public static final ForgeConfigSpec.IntValue TEA_PARTY_FREQUENCY;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SPONTANEOUS_GOSSIP;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_DEATH_ROASTING;
+    public static final ForgeConfigSpec.IntValue HIDDEN_CRAVING_FREQUENCY;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_PLAYFUL_SCOLDING;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_WEATHER_REACTIONS;
+    public static final ForgeConfigSpec.DoubleValue SPEECH_READING_PACE;
+    public static final ForgeConfigSpec.DoubleValue IMPACT_SHAKE_STRENGTH;
+    public static final ForgeConfigSpec.IntValue GIFT_FREQUENCY;
+    public static final ForgeConfigSpec.IntValue MAX_COOKED_FOOD_NUTRITION;
+    public static final ForgeConfigSpec.IntValue DINNER_BELL_COOLDOWN_SECONDS;
+    public static final ForgeConfigSpec.IntValue DINNER_BELL_BUFF_DURATION_SECONDS;
 
     // Task Limits
     public static final ForgeConfigSpec.IntValue MAX_TREE_LOGS;
@@ -64,6 +82,25 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.IntValue TRADER_MAX_TRADES_PER_CYCLE;
     public static final ForgeConfigSpec.IntValue TRADER_SCAN_INTERVAL_TICKS;
 
+    // Cleaner (Update 2.0)
+    public static final ForgeConfigSpec.IntValue CLEANER_MAX_DUST_PER_MAID;
+    public static final ForgeConfigSpec.IntValue CLEANER_DUST_SPAWN_INTERVAL;
+    public static final ForgeConfigSpec.BooleanValue INCINERATOR_PROTECT_VALUABLE_ITEMS;
+    public static final ForgeConfigSpec.IntValue INCINERATOR_UNDO_SECONDS;
+
+    // Merchant / Barterer (Update 2.0)
+    public static final ForgeConfigSpec.DoubleValue MERCHANT_BARTER_MARGIN;
+    public static final ForgeConfigSpec.IntValue MERCHANT_REFRESH_INTERVAL_TICKS;
+    public static final ForgeConfigSpec.IntValue MERCHANT_MAX_DAILY_TRADES_PER_OFFER;
+
+    // Steward & Relay Logistics (Update 2.0)
+    public static final ForgeConfigSpec.IntValue STEWARD_MAX_REPAIR_QUEUE;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_MAID_RELAY_HANDOFFS;
+
+    // Optional Cross-Mod Compatibility (Update 2.0)
+    public static final ForgeConfigSpec.BooleanValue ENABLE_THE_OBSESSED_COMPAT;
+    public static final ForgeConfigSpec.DoubleValue OBSESSED_COMPAT_MOOD_GAIN_CAP;
+
     // Polish & Immersion
     public static final ForgeConfigSpec.BooleanValue ENABLE_STATUS_BUBBLES;
     public static final ForgeConfigSpec.BooleanValue ENABLE_STATUS_ACTIONBAR_HINTS;
@@ -81,7 +118,7 @@ public final class MaidOverdriveConfig {
                 .define("enableAiOptimization", true);
         AI_OPTIMIZE_OVERDRIVE_ONLY = b
                 .comment("When true, apply AI check-rate multiplier only to Maid Overdrive tasks rather than all vanilla TLM tasks.")
-                .define("aiOptimizeOwnTasksOnly", true);
+                .define("aiOptimizeOverdriveOnly", false);
         AI_CHECK_RATE_MULTIPLIER = b
                 .comment("Multiplier applied to MaidCheckRateTask cooldowns (lower = faster reaction, 1.0 = vanilla TLM).")
                 .defineInRange("aiCheckRateMultiplier", 0.35D, 0.1D, 1.0D);
@@ -97,15 +134,6 @@ public final class MaidOverdriveConfig {
         TOOL_PROTECT_DURABILITY = b
                 .comment("Stop using a tool when remaining durability reaches this value (0 = allow tools to break).")
                 .defineInRange("toolProtectDurability", 5, 0, 100);
-        TEA_BREAK_MINUTES = b
-                .comment("Minimum real minutes between one maid's tea breaks (0 = no tea breaks).")
-                .defineInRange("teaBreakMinutes", 10, 0, 120);
-        EVENING_REPORT = b
-                .comment("At dusk, tell each owner what their nearby maids got done that day.")
-                .define("eveningReport", true);
-        KEEPSAKES = b
-                .comment("Fond maids (favorability level 2 and up) occasionally give their owner a small present.")
-                .define("keepsakes", true);
         ENABLE_AUTO_DEPOSIT = b
                 .comment("Automatically deposit gathered items to a linked or nearby chest when maid inventory is nearly full.")
                 .define("enableAutoDeposit", true);
@@ -129,10 +157,67 @@ public final class MaidOverdriveConfig {
                 .defineInRange("autoAttackRange", 10.0D, 4.0D, 24.0D);
         b.pop();
 
+        b.push("performance");
+        ENABLE_SMART_SLEEP = b
+                .comment("Progressively scale idle maid scan intervals (2x -> 4x -> 8x) after consecutive empty scans to save server TPS.")
+                .define("enableSmartSleep", true);
+        SMART_SLEEP_MAX_BACKOFF_MULTIPLIER = b
+                .comment("Maximum backoff multiplier applied to idle maids in Smart Sleep.")
+                .defineInRange("smartSleepMaxBackoffMultiplier", 8, 2, 16);
+        SMART_SLEEP_MAX_TICKS = b
+                .comment("Hard cap in ticks for Smart Sleep scan intervals.")
+                .defineInRange("smartSleepMaxTicks", 160, 40, 400);
+        LOD_COSMETIC_DISTANCE = b
+                .comment("Pause purely cosmetic/social AI (gossip, tea parties, dust spawning, scrubbing, laundry) when no player is within this distance (blocks).")
+                .defineInRange("lodCosmeticDistance", 56, 16, 128);
+        b.pop();
+
+        b.push("social");
+        ENABLE_SOCIAL_SYSTEMS = b
+                .comment("Master toggle for Update 2.0 living household social systems (personalities, gossip, tea parties, cravings, gifts, weather reactions).")
+                .define("enableSocialSystems", true);
+        TEA_PARTY_FREQUENCY = b
+                .comment("Cooldown in ticks between spontaneous tea breaks per maid (12000 = 10 minutes).")
+                .defineInRange("teaPartyFrequency", 12000, 600, 72000);
+        ENABLE_SPONTANEOUS_GOSSIP = b
+                .comment("Allow nearby idle maids to spontaneously chat and gossip using TLM speech bubbles.")
+                .define("enableSpontaneousGossip", true);
+        ENABLE_DEATH_ROASTING = b
+                .comment("Allow maids to playfully roast their master's embarrassing deaths during gossip.")
+                .define("enableDeathRoasting", true);
+        HIDDEN_CRAVING_FREQUENCY = b
+                .comment("Average ticks between hidden craving hints dropped during gossip/tea parties.")
+                .defineInRange("hiddenCravingFrequency", 4800, 600, 48000);
+        ENABLE_PLAYFUL_SCOLDING = b
+                .comment("Allow Cleaner maids to scold and playfully chase their master (0 damage) for littering in their Home radius.")
+                .define("enablePlayfulScolding", true);
+        ENABLE_WEATHER_REACTIONS = b
+                .comment("Allow maids to react to storms/rain based on their personality.")
+                .define("enableWeatherReactions", true);
+        SPEECH_READING_PACE = b
+                .comment("Multiplier on how long speech bubbles and pauses last. Raise it if you want more time to read.")
+                .defineInRange("speechReadingPace", 1.0, 0.5, 3.0);
+        IMPACT_SHAKE_STRENGTH = b
+                .comment("Camera tilt when a Cleaner whacks you (0 disables). Also follows vanilla's Damage Tilt slider.")
+                .defineInRange("impactShakeStrength", 1.0, 0.0, 2.0);
+        GIFT_FREQUENCY = b
+                .comment("Average ticks between high-favorability surprise gifts or food cooking offers from maids.")
+                .defineInRange("giftFrequency", 9600, 1200, 72000);
+        MAX_COOKED_FOOD_NUTRITION = b
+                .comment("Maximum nutrition value of food items requestable via 'Let the Maid Cook Something!' menu.")
+                .defineInRange("maxCookedFoodNutrition", 10, 2, 20);
+        DINNER_BELL_COOLDOWN_SECONDS = b
+                .comment("Cooldown in seconds between Dinner Bell morale buffs per maid.")
+                .defineInRange("dinnerBellCooldownSeconds", 300, 30, 3600);
+        DINNER_BELL_BUFF_DURATION_SECONDS = b
+                .comment("Duration in seconds of the Well-Fed / High Morale buff from a Dinner Bell gathering.")
+                .defineInRange("dinnerBellBuffDurationSeconds", 180, 30, 900);
+        b.pop();
+
         b.push("task_limits");
         MAX_TREE_LOGS = b
                 .comment("Maximum number of logs a Lumberjack maid can fell in one tree.")
-                .defineInRange("maxLogsPerTree", 512, 8, 1024);
+                .defineInRange("maxTreeLogs", 128, 8, 512);
         MAX_VEIN_BLOCKS = b
                 .comment("Maximum number of connected blocks a Vein Miner maid can break in one vein.")
                 .defineInRange("maxVeinBlocks", 32, 1, 128);
@@ -226,6 +311,51 @@ public final class MaidOverdriveConfig {
         TRADER_SCAN_INTERVAL_TICKS = b
                 .comment("Ticks between Trader maid villager/chest checks.")
                 .defineInRange("traderScanIntervalTicks", 20, 4, 100);
+        b.pop();
+
+        b.push("cleaner");
+        CLEANER_MAX_DUST_PER_MAID = b
+                .comment("Hard cap on cosmetic dust piles per Cleaner maid's home area.")
+                .defineInRange("cleanerMaxDustPerMaid", 6, 0, 12);
+        CLEANER_DUST_SPAWN_INTERVAL = b
+                .comment("Ticks between cosmetic dust spawn checks per Cleaner maid.")
+                .defineInRange("cleanerDustSpawnInterval", 600, 100, 6000);
+        INCINERATOR_PROTECT_VALUABLE_ITEMS = b
+                .comment("Prevent Incinerators from destroying enchanted gear, shulker boxes, or rare/epic items.")
+                .define("incineratorProtectValuableItems", true);
+        INCINERATOR_UNDO_SECONDS = b
+                .comment("Seconds before items queued in an Incinerator are permanently destroyed (allows undo retrieval).")
+                .defineInRange("incineratorUndoSeconds", 10, 0, 60);
+        b.pop();
+
+        b.push("merchant");
+        MERCHANT_BARTER_MARGIN = b
+                .comment("Small barter margin/tax (e.g. 0.15 = 15% value fee) to prevent infinite barter value loops.")
+                .defineInRange("merchantBarterMargin", 0.15D, 0.05D, 0.50D);
+        MERCHANT_REFRESH_INTERVAL_TICKS = b
+                .comment("Ticks before a Merchant maid refreshes her barter stock caps (24000 = 1 Minecraft day).")
+                .defineInRange("merchantRefreshIntervalTicks", 24000, 1200, 144000);
+        MERCHANT_MAX_DAILY_TRADES_PER_OFFER = b
+                .comment("Maximum number of times a single barter offer can be used per refresh cycle.")
+                .defineInRange("merchantMaxDailyTradesPerOffer", 16, 1, 64);
+        b.pop();
+
+        b.push("steward");
+        STEWARD_MAX_REPAIR_QUEUE = b
+                .comment("Maximum number of explosion-damaged blocks a Steward maid queues for repair at once.")
+                .defineInRange("stewardMaxRepairQueue", 128, 16, 512);
+        ENABLE_MAID_RELAY_HANDOFFS = b
+                .comment("Allow Relay-enabled Stewards/maids to intercept full gathering maids and haul their loot to Sorter input chests.")
+                .define("enableMaidRelayHandoffs", true);
+        b.pop();
+
+        b.push("compat");
+        ENABLE_THE_OBSESSED_COMPAT = b
+                .comment("Enable optional soft compatibility with The Obsessed (the_obsessed) when installed.")
+                .define("enableTheObsessedCompat", true);
+        OBSESSED_COMPAT_MOOD_GAIN_CAP = b
+                .comment("Maximum idkmood increase a maid can grant per friendly encounter with The Obsessed.")
+                .defineInRange("obsessedCompatMoodGainCap", 2.0D, 0.0D, 10.0D);
         b.pop();
 
         b.push("polish");

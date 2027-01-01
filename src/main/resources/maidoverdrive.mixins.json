@@ -10,7 +10,6 @@
     "MixinEntitySit",
     "MixinMaidCheckRateTask",
     "MixinMaidFollowOwnerTask",
-    "MixinSchedulePos",
     "MixinMaidMoveToBlockTask"
   ],
   "client": [

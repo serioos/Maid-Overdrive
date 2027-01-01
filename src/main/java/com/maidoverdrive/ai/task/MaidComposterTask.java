@@ -236,8 +236,7 @@ public class MaidComposterTask extends Behavior<EntityMaid> {
     }
 
     public static boolean isSafeCompostable(ItemStack stack) {
-        return !MaidInventoryHelper.isPrecious(stack)
-                && ComposterBlock.COMPOSTABLES.containsKey(stack.getItem())
+        return ComposterBlock.COMPOSTABLES.containsKey(stack.getItem())
                 && !stack.is(ItemTags.SAPLINGS)
                 && !stack.is(Items.GOLDEN_APPLE)
                 && !stack.is(Items.GOLDEN_CARROT)

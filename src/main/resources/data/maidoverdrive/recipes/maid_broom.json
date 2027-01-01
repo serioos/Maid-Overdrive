@@ -1,0 +1,22 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "pattern": [
+  " S ",
+  " T ",
+  "WWW"
+ ],
+ "key": {
+  "S": {
+   "item": "minecraft:stick"
+  },
+  "T": {
+   "item": "minecraft:string"
+  },
+  "W": {
+   "item": "minecraft:wheat"
+  }
+ },
+ "result": {
+  "item": "maidoverdrive:maid_broom"
+ }
+}

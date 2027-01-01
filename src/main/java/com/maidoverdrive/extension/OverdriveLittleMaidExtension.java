@@ -19,13 +19,17 @@ public class OverdriveLittleMaidExtension implements ILittleMaid {
         manager.add(new TaskChef());
         manager.add(new TaskGardener());
         manager.add(new TaskComposter());
-        // New Maid Overdrive tasks
+        // Maid Overdrive 1.x tasks
         manager.add(new TaskLighter());
         manager.add(new TaskStripMiner());
         manager.add(new TaskRancher());
         manager.add(new TaskSorter());
         manager.add(new TaskCrafter());
         manager.add(new TaskTrader());
+        // Maid Overdrive 2.0 tasks
+        manager.add(new TaskCleaner());
+        manager.add(new TaskMerchant());
+        manager.add(new TaskSteward());
     }
 
     @Override
