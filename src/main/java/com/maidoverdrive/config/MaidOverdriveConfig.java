@@ -120,7 +120,7 @@ public final class MaidOverdriveConfig {
         b.push("task_limits");
         MAX_TREE_LOGS = b
                 .comment("Maximum number of logs a Lumberjack maid can fell in one tree.")
-                .defineInRange("maxTreeLogs", 128, 8, 512);
+                .defineInRange("maxLogsPerTree", 512, 8, 1024);
         MAX_VEIN_BLOCKS = b
                 .comment("Maximum number of connected blocks a Vein Miner maid can break in one vein.")
                 .defineInRange("maxVeinBlocks", 32, 1, 128);

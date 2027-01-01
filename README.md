@@ -2,6 +2,14 @@
 
 **Maid Overdrive** is an addon mod for **Touhou Little Maid 1.5.3 (Minecraft 1.20.1 Forge)** that overhauls maid AI responsiveness, adds smart quality-of-life core behaviors, and introduces **12 precision utility tasks** with per-maid block filters, visual pickers, multi-chest overflow, and wand linking.
 
+## 2.0.0-alpha.6 (not yet compiled or play-tested)
+
+- A full backpack stops a lumberjack mid-tree again. She deposits, then returns to finish that tree.
+
+## 2.0.0-alpha.5 (not yet compiled or play-tested)
+
+- Lumberjacks finish big trees: the limit is now 512 logs (`maxLogsPerTree`), and neither the work area nor a full backpack stops a tree partway.
+
 ## 2.0.0-alpha.4 (not yet compiled or play-tested)
 
 - With Felled installed, maids break logs instantly and should not topple trees (needs Felled's `sneakToChopNormally`, on by default). The alpha.3 physics felling is removed.
@@ -65,7 +73,7 @@
    (or via IntelliJ IDEA's Gradle tool window -> `Tasks -> build -> build`).
 4. Find the compiled mod JAR in:
    ```
-   build/libs/maidoverdrive-1.20.1-forge-2.0.0-alpha.4.jar
+   build/libs/maidoverdrive-1.20.1-forge-2.0.0-alpha.6.jar
    ```
 5. Drop it into your Minecraft `mods/` folder alongside `touhoulittlemaid-1.5.3-forge+mc1.20.1.jar`!
 
