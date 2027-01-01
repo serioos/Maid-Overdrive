@@ -300,5 +300,11 @@
   "chatter.maidoverdrive.caught1": "M-Master! How long have you been there?!",
   "chatter.maidoverdrive.caught2": "We were discussing... carrots. Only carrots.",
   "chatter.maidoverdrive.caught3": "Oh! Tea, Master? Please forget what you heard.",
-  "chatter.maidoverdrive.caught4": "Shh! Shh! Master's right there!"
+  "chatter.maidoverdrive.caught4": "Shh! Shh! Master's right there!",
+  "message.maidoverdrive.evening.title": "Evening report from your household:",
+  "message.maidoverdrive.evening.line": "  %s (%s): %s done today",
+  "message.maidoverdrive.keepsake": "%s gave you a present: %s",
+  "chatter.maidoverdrive.keepsake1": "I found this and thought of you!",
+  "chatter.maidoverdrive.keepsake2": "Here, Master. Don't make a fuss about it.",
+  "chatter.maidoverdrive.keepsake3": "For you! You've been working hard too."
 }

@@ -15,6 +15,8 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.IntValue TOOL_PROTECT_DURABILITY;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_DEPOSIT;
     public static final ForgeConfigSpec.IntValue TEA_BREAK_MINUTES;
+    public static final ForgeConfigSpec.BooleanValue EVENING_REPORT;
+    public static final ForgeConfigSpec.BooleanValue KEEPSAKES;
     public static final ForgeConfigSpec.DoubleValue AUTO_DEPOSIT_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue ENABLE_MULTI_CHEST_OVERFLOW;
     public static final ForgeConfigSpec.BooleanValue ENABLE_LUMBERJACK_SAPLING_RESTOCK;
@@ -98,6 +100,12 @@ public final class MaidOverdriveConfig {
         TEA_BREAK_MINUTES = b
                 .comment("Minimum real minutes between one maid's tea breaks (0 = no tea breaks).")
                 .defineInRange("teaBreakMinutes", 10, 0, 120);
+        EVENING_REPORT = b
+                .comment("At dusk, tell each owner what their nearby maids got done that day.")
+                .define("eveningReport", true);
+        KEEPSAKES = b
+                .comment("Fond maids (favorability level 2 and up) occasionally give their owner a small present.")
+                .define("keepsakes", true);
         ENABLE_AUTO_DEPOSIT = b
                 .comment("Automatically deposit gathered items to a linked or nearby chest when maid inventory is nearly full.")
                 .define("enableAutoDeposit", true);
