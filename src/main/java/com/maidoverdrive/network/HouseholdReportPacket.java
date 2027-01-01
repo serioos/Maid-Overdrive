@@ -3,10 +3,13 @@ package com.maidoverdrive.network;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.MaidStatus;
+import com.maidoverdrive.ai.task.MaidCrafterTask;
+import com.maidoverdrive.task.TaskCrafter;
 import com.maidoverdrive.gui.ClientHouseholdHelper;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidJobLog;
 import com.maidoverdrive.util.MaidSettings;
+import com.maidoverdrive.util.MaidTrait;
 import com.maidoverdrive.util.MaidStatusTracker;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
@@ -33,7 +36,8 @@ public class HouseholdReportPacket {
     public record Entry(int entityId, Component name, Component job, Component rank, int total,
                         int distance, MaidStatus status, boolean autoDeposit, boolean autoAttack,
                         int homeRadius, int followRadius, boolean chatty,
-                        Component chest, Component overflow, int today) {}
+                        Component chest, Component overflow, int today,
+                        boolean stockSlot, int stock, Component missing, Component trait) {}
 
     private final List<Entry> entries;
     private final boolean refresh;
@@ -56,7 +60,10 @@ public class HouseholdReportPacket {
                     MaidStatusTracker.getServerStatus(maid), data.isAutoDeposit(), data.isAutoAttack(),
                     data.getWorkRadius(), MaidSettings.followRadius(maid), MaidSettings.chatty(maid),
                     chestName(player, data.getLinkedChest()), chestName(player, data.getOverflowChest()),
-                    MaidJobLog.today(maid)));
+                    MaidJobLog.today(maid),
+                    TaskCrafter.UID.equals(maid.getTask().getUid()) && maid.isHomeModeEnable(),
+                    MaidSettings.stockTarget(maid), MaidCrafterTask.missingFor(maid),
+                    MaidTrait.of(maid).label()));
         }
         OverdriveNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new HouseholdReportPacket(entries, refresh));
@@ -94,6 +101,10 @@ public class HouseholdReportPacket {
             buf.writeComponent(e.chest());
             buf.writeComponent(e.overflow());
             buf.writeVarInt(e.today());
+            buf.writeBoolean(e.stockSlot());
+            buf.writeVarInt(e.stock());
+            buf.writeComponent(e.missing());
+            buf.writeComponent(e.trait());
         }
     }
 
@@ -109,7 +120,9 @@ public class HouseholdReportPacket {
                     buf.readComponent(), buf.readVarInt(), buf.readVarInt(),
                     buf.readEnum(MaidStatus.class), buf.readBoolean(), buf.readBoolean(),
                     buf.readVarInt(), buf.readVarInt(), buf.readBoolean(),
-                    buf.readComponent(), buf.readComponent(), buf.readVarInt()));
+                    buf.readComponent(), buf.readComponent(), buf.readVarInt(),
+                    buf.readBoolean(), buf.readVarInt(), buf.readComponent(),
+                    buf.readComponent()));
         }
         return new HouseholdReportPacket(entries, refresh);
     }

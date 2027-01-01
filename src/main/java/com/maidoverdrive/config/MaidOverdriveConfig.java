@@ -14,6 +14,7 @@ public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec.BooleanValue ENABLE_TOOL_RESTOCK_FROM_CHEST;
     public static final ForgeConfigSpec.IntValue TOOL_PROTECT_DURABILITY;
     public static final ForgeConfigSpec.BooleanValue ENABLE_AUTO_DEPOSIT;
+    public static final ForgeConfigSpec.IntValue TEA_BREAK_MINUTES;
     public static final ForgeConfigSpec.DoubleValue AUTO_DEPOSIT_THRESHOLD;
     public static final ForgeConfigSpec.BooleanValue ENABLE_MULTI_CHEST_OVERFLOW;
     public static final ForgeConfigSpec.BooleanValue ENABLE_LUMBERJACK_SAPLING_RESTOCK;
@@ -94,6 +95,9 @@ public final class MaidOverdriveConfig {
         TOOL_PROTECT_DURABILITY = b
                 .comment("Stop using a tool when remaining durability reaches this value (0 = allow tools to break).")
                 .defineInRange("toolProtectDurability", 5, 0, 100);
+        TEA_BREAK_MINUTES = b
+                .comment("Minimum real minutes between one maid's tea breaks (0 = no tea breaks).")
+                .defineInRange("teaBreakMinutes", 10, 0, 120);
         ENABLE_AUTO_DEPOSIT = b
                 .comment("Automatically deposit gathered items to a linked or nearby chest when maid inventory is nearly full.")
                 .define("enableAutoDeposit", true);

@@ -255,5 +255,17 @@
   "message.maidoverdrive.link.done": "Linked the chest for %s.",
   "chatter.maidoverdrive.friend1": "Let's do our best together!",
   "chatter.maidoverdrive.friend2": "Tea after this?",
-  "chatter.maidoverdrive.friend3": "You're doing great over there!"
+  "chatter.maidoverdrive.friend3": "You're doing great over there!",
+  "gui.maidoverdrive.household.stock": "Keep: %s",
+  "gui.maidoverdrive.household.no_limit": "No limit",
+  "gui.maidoverdrive.household.missing": "Waiting for: %s",
+  "chatter.maidoverdrive.delivery": "Torch delivery!",
+  "chatter.maidoverdrive.thanks": "Thank you! I was fumbling in the dark.",
+  "chatter.maidoverdrive.tea1": "Time for a little tea break~",
+  "chatter.maidoverdrive.tea2": "Just one cup. Then back to work!",
+  "gui.maidoverdrive.household.trait": "Trait: %s",
+  "trait.maidoverdrive.tea_lover": "Tea lover",
+  "trait.maidoverdrive.chatterbox": "Chatterbox",
+  "trait.maidoverdrive.cheerful": "Cheerful",
+  "trait.maidoverdrive.night_owl": "Night owl"
 }

@@ -17,7 +17,7 @@ import java.util.function.Supplier;
 
 /** C2S: a button pressed in the household menu. */
 public class HouseholdActionPacket {
-    public enum Action { FIND, TOGGLE_DEPOSIT, TOGGLE_ATTACK, TOGGLE_CHAT, SET_HOME, SET_FOLLOW, LINK_CHEST, LINK_OVERFLOW }
+    public enum Action { FIND, TOGGLE_DEPOSIT, TOGGLE_ATTACK, TOGGLE_CHAT, SET_HOME, SET_FOLLOW, LINK_CHEST, LINK_OVERFLOW, SET_STOCK }
 
     private final int maidEntityId;
     private final Action action;
@@ -81,6 +81,7 @@ public class HouseholdActionPacket {
                 }
                 case LINK_CHEST -> ChestLinkEvents.begin(sender, maid, false);
                 case LINK_OVERFLOW -> ChestLinkEvents.begin(sender, maid, true);
+                case SET_STOCK -> MaidSettings.setStockTarget(maid, msg.value);
                 default -> { }
             }
             HouseholdReportPacket.send(sender, true);

@@ -32,6 +32,7 @@ public class OverdriveMaidBrain implements IExtraMaidBrain {
     public List<Pair<Integer, BehaviorControl<? super EntityMaid>>> getWorkBehaviors() {
         return Lists.newArrayList(
                 Pair.of(3, new MaidSmartToolSwapBehavior()),
+                Pair.of(3, new com.maidoverdrive.ai.core.MaidTeaBreakBehavior()),
                 Pair.of(4, new MaidSmartDepositBehavior())
         );
     }

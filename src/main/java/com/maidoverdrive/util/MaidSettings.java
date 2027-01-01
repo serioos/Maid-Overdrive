@@ -8,6 +8,18 @@ public final class MaidSettings {
     private static final String QUIET = "MaidOverdriveQuiet";
     public static final int[] FOLLOW_STEPS = {0, 4, 6, 8, 12, 16, 24, 32};
 
+    private static final String STOCK = "MaidOverdriveStock";
+    public static final int[] STOCK_STEPS = {0, 16, 32, 64, 128, 256, 512};
+
+    /** How many of each recipe's output a Crafter keeps on the shelf; 0 means no limit. */
+    public static int stockTarget(EntityMaid maid) {
+        return maid.getPersistentData().getInt(STOCK);
+    }
+
+    public static void setStockTarget(EntityMaid maid, int amount) {
+        maid.getPersistentData().putInt(STOCK, Math.max(0, Math.min(amount, 512)));
+    }
+
     /** 0 means Touhou Little Maid's own follow distance. */
     public static int followRadius(EntityMaid maid) {
         return maid.getPersistentData().getInt(FOLLOW);

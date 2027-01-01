@@ -2,6 +2,8 @@ package com.maidoverdrive.util;
 
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.data.MaidStatus;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
 
 import java.util.Locale;
 import java.util.Map;
@@ -20,7 +22,14 @@ public final class MaidChatter {
 
     /** Called as work gets done; speaks now and then, at most every two minutes. */
     public static void working(EntityMaid maid) {
-        if (maid.getRandom().nextInt(20) == 0 && ready(LAST_REMARK, maid, 2400L)) {
+        MaidTrait trait = MaidTrait.of(maid);
+        boolean talkative = trait == MaidTrait.CHATTERBOX;
+        if (maid.getRandom().nextInt(talkative ? 10 : 20) == 0
+                && ready(LAST_REMARK, maid, talkative ? 1200L : 2400L)) {
+            if (trait == MaidTrait.CHEERFUL && maid.level() instanceof ServerLevel level) {
+                level.sendParticles(ParticleTypes.NOTE, maid.getX(), maid.getY() + 1.9D, maid.getZ(),
+                        3, 0.3D, 0.1D, 0.3D, 1.0D);
+            }
             boolean company = !maid.level().getEntitiesOfClass(EntityMaid.class, maid.getBoundingBox().inflate(6.0D),
                     other -> other != maid && other.getOwnerUUID() != null
                             && other.getOwnerUUID().equals(maid.getOwnerUUID())).isEmpty();
@@ -43,7 +52,7 @@ public final class MaidChatter {
         return true;
     }
 
-    private static void say(EntityMaid maid, String key) {
+    public static void say(EntityMaid maid, String key) {
         if (MaidSettings.chatty(maid)) {
             maid.getChatBubbleManager().addTextChatBubble("chatter.maidoverdrive." + key);
         }

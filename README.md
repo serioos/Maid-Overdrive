@@ -2,6 +2,22 @@
 
 **Maid Overdrive** is an addon mod for **Touhou Little Maid 1.5.3 (Minecraft 1.20.1 Forge)** that overhauls maid AI responsiveness, adds smart quality-of-life core behaviors, and introduces **12 precision utility tasks** with per-maid block filters, visual pickers, multi-chest overflow, and wand linking.
 
+## 2.0.0-alpha.12 (not yet compiled or play-tested)
+
+- Traits: every maid has one (Tea lover, Chatterbox, Cheerful or Night owl), shown when you hover her name in the household menu.
+
+## 2.0.0-alpha.11 (not yet compiled or play-tested)
+
+- Tea breaks: two nearby maids in home mode with nothing pressing sometimes stop for a cup together during the day. Set `teaBreakMinutes` (0 = off).
+
+## 2.0.0-alpha.10 (not yet compiled or play-tested)
+
+- Torch deliveries: a Crafter takes torches from her chests to a Strip-Miner or Lighter of the same owner who has run out (within 48 blocks).
+
+## 2.0.0-alpha.9 (not yet compiled or play-tested)
+
+- Crafter stock targets: a Crafter in home mode gets a Keep setting in the household menu. She stops at that amount of each recipe's output and, if short of materials, says so (hover her name to see which).
+
 ## 2.0.0-alpha.8 (not yet compiled or play-tested)
 
 - Household menu: Chest button for guided linking (shift-click for overflow). Hover a maid to see chest names (name chests in an anvil) and today's work.
@@ -83,7 +99,7 @@
    (or via IntelliJ IDEA's Gradle tool window -> `Tasks -> build -> build`).
 4. Find the compiled mod JAR in:
    ```
-   build/libs/maidoverdrive-1.20.1-forge-2.0.0-alpha.8.jar
+   build/libs/maidoverdrive-1.20.1-forge-2.0.0-alpha.12.jar
    ```
 5. Drop it into your Minecraft `mods/` folder alongside `touhoulittlemaid-1.5.3-forge+mc1.20.1.jar`!
 

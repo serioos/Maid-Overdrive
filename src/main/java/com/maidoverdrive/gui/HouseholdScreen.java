@@ -14,6 +14,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** The household menu: one row per maid. */
@@ -68,7 +69,12 @@ public class HouseholdScreen extends Screen {
             addToggle(e, HouseholdActionPacket.Action.TOGGLE_ATTACK, "attack", e.autoAttack(), left + 256, y + 2);
             addToggle(e, HouseholdActionPacket.Action.TOGGLE_CHAT, "chat", e.chatty(), left + 262, y + 24);
             addStepper(e, HouseholdActionPacket.Action.SET_HOME, "home", e.homeRadius(), left, y + 24);
-            addStepper(e, HouseholdActionPacket.Action.SET_FOLLOW, "follow", e.followRadius(), left + 128, y + 24);
+            // A crafter staying home has no use for a follow distance, so that spot sets her stock target
+            if (e.stockSlot()) {
+                addStepper(e, HouseholdActionPacket.Action.SET_STOCK, "stock", e.stock(), left + 128, y + 24);
+            } else {
+                addStepper(e, HouseholdActionPacket.Action.SET_FOLLOW, "follow", e.followRadius(), left + 128, y + 24);
+            }
             y += ROW;
         }
         int bottom = top() + 28 + perPage * ROW;
@@ -97,7 +103,8 @@ public class HouseholdScreen extends Screen {
     /** A "- Home: 16 +" control. Zero is shown as Auto. */
     private void addStepper(HouseholdReportPacket.Entry e, HouseholdActionPacket.Action action,
                             String key, int value, int x, int y) {
-        Object shown = value > 0 ? value : Component.translatable("gui.maidoverdrive.household.auto");
+        Object shown = value > 0 ? value : Component.translatable("gui.maidoverdrive.household."
+                + (action == HouseholdActionPacket.Action.SET_STOCK ? "no_limit" : "auto"));
         Button label = addRenderableWidget(Button.builder(
                 Component.translatable("gui.maidoverdrive.household." + key, shown), b -> { })
                 .bounds(x + 17, y, 86, 20).build());
@@ -114,7 +121,8 @@ public class HouseholdScreen extends Screen {
         if (action == HouseholdActionPacket.Action.SET_HOME) {
             return BlockFilterHelper.stepWorkRadius(value, direction);
         }
-        int[] steps = MaidSettings.FOLLOW_STEPS;
+        int[] steps = action == HouseholdActionPacket.Action.SET_STOCK
+                ? MaidSettings.STOCK_STEPS : MaidSettings.FOLLOW_STEPS;
         int index = 0;
         while (index < steps.length - 1 && steps[index] < value) {
             index++;
@@ -147,12 +155,18 @@ public class HouseholdScreen extends Screen {
             graphics.drawString(font, font.split(first, TEXT_WIDTH).get(0), left, y + 2, 0xFFFFFF);
             graphics.drawString(font, font.split(second, TEXT_WIDTH).get(0), left, y + 14, 0xAAAAAA);
             if (mouseX >= left && mouseX < left + TEXT_WIDTH && mouseY >= y && mouseY < y + 23) {
-                graphics.renderComponentTooltip(font, List.of(first,
+                List<Component> lines = new ArrayList<>(List.of(first,
                         Component.translatable("gui.maidoverdrive.household.rank", e.rank(), e.total()),
+                        Component.translatable("gui.maidoverdrive.household.trait", e.trait()),
                         Component.translatable("gui.maidoverdrive.household.today", e.today()),
                         Component.translatable("gui.maidoverdrive.household.chest_name", e.chest()),
                         Component.translatable("gui.maidoverdrive.household.overflow_name", e.overflow()),
-                        second), mouseX, mouseY);
+                        second));
+                if (!e.missing().getString().isEmpty()) {
+                    lines.add(Component.translatable("gui.maidoverdrive.household.missing", e.missing())
+                            .withStyle(ChatFormatting.AQUA));
+                }
+                graphics.renderComponentTooltip(font, lines, mouseX, mouseY);
             }
             y += ROW;
         }
