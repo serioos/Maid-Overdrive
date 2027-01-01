@@ -21,8 +21,15 @@ public final class MaidChatter {
     /** Called as work gets done; speaks now and then, at most every two minutes. */
     public static void working(EntityMaid maid) {
         if (maid.getRandom().nextInt(20) == 0 && ready(LAST_REMARK, maid, 2400L)) {
-            String kind = maid.level().isNight() ? "night" : "work";
-            say(maid, kind + (1 + maid.getRandom().nextInt(3)));
+            boolean company = !maid.level().getEntitiesOfClass(EntityMaid.class, maid.getBoundingBox().inflate(6.0D),
+                    other -> other != maid && other.getOwnerUUID() != null
+                            && other.getOwnerUUID().equals(maid.getOwnerUUID())).isEmpty();
+            if (company && maid.getRandom().nextBoolean()) {
+                say(maid, "friend" + (1 + maid.getRandom().nextInt(3)));
+            } else {
+                String kind = maid.level().isNight() ? "night" : "work";
+                say(maid, kind + (1 + maid.getRandom().nextInt(3)));
+            }
         }
     }
 

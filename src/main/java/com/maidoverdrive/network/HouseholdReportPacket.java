@@ -9,7 +9,9 @@ import com.maidoverdrive.util.MaidJobLog;
 import com.maidoverdrive.util.MaidSettings;
 import com.maidoverdrive.util.MaidStatusTracker;
 import io.netty.handler.codec.DecoderException;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.world.Nameable;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
@@ -20,6 +22,7 @@ import net.minecraftforge.network.PacketDistributor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /** S2C: the owner's loaded maids, shown in the household menu. */
@@ -29,7 +32,8 @@ public class HouseholdReportPacket {
 
     public record Entry(int entityId, Component name, Component job, Component rank, int total,
                         int distance, MaidStatus status, boolean autoDeposit, boolean autoAttack,
-                        int homeRadius, int followRadius, boolean chatty) {}
+                        int homeRadius, int followRadius, boolean chatty,
+                        Component chest, Component overflow, int today) {}
 
     private final List<Entry> entries;
     private final boolean refresh;
@@ -50,10 +54,25 @@ public class HouseholdReportPacket {
             entries.add(new Entry(maid.getId(), maid.getDisplayName(), maid.getTask().getName(),
                     MaidJobLog.rank(total), total, (int) maid.distanceTo(player),
                     MaidStatusTracker.getServerStatus(maid), data.isAutoDeposit(), data.isAutoAttack(),
-                    data.getWorkRadius(), MaidSettings.followRadius(maid), MaidSettings.chatty(maid)));
+                    data.getWorkRadius(), MaidSettings.followRadius(maid), MaidSettings.chatty(maid),
+                    chestName(player, data.getLinkedChest()), chestName(player, data.getOverflowChest()),
+                    MaidJobLog.today(maid)));
         }
         OverdriveNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new HouseholdReportPacket(entries, refresh));
+    }
+
+    /** A chest's anvil name if it has one, never loading chunks to find out. */
+    private static Component chestName(ServerPlayer player, Optional<BlockPos> chest) {
+        if (chest.isEmpty()) {
+            return Component.translatable("gui.maidoverdrive.household.no_chest");
+        }
+        if (!player.level().isLoaded(chest.get())) {
+            return Component.translatable("gui.maidoverdrive.household.far_chest");
+        }
+        return player.level().getBlockEntity(chest.get()) instanceof Nameable named
+                ? named.getDisplayName()
+                : Component.translatable("gui.maidoverdrive.household.missing_chest");
     }
 
     public static void encode(HouseholdReportPacket msg, FriendlyByteBuf buf) {
@@ -72,6 +91,9 @@ public class HouseholdReportPacket {
             buf.writeVarInt(e.homeRadius());
             buf.writeVarInt(e.followRadius());
             buf.writeBoolean(e.chatty());
+            buf.writeComponent(e.chest());
+            buf.writeComponent(e.overflow());
+            buf.writeVarInt(e.today());
         }
     }
 
@@ -86,7 +108,8 @@ public class HouseholdReportPacket {
             entries.add(new Entry(buf.readVarInt(), buf.readComponent(), buf.readComponent(),
                     buf.readComponent(), buf.readVarInt(), buf.readVarInt(),
                     buf.readEnum(MaidStatus.class), buf.readBoolean(), buf.readBoolean(),
-                    buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
+                    buf.readVarInt(), buf.readVarInt(), buf.readBoolean(),
+                    buf.readComponent(), buf.readComponent(), buf.readVarInt()));
         }
         return new HouseholdReportPacket(entries, refresh);
     }

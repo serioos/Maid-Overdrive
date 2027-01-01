@@ -239,5 +239,21 @@
   "chatter.maidoverdrive.work3": "Humming while I work~",
   "chatter.maidoverdrive.night1": "Working late tonight.",
   "chatter.maidoverdrive.night2": "The stars are pretty, aren't they?",
-  "chatter.maidoverdrive.night3": "I hope nothing is lurking out here..."
+  "chatter.maidoverdrive.night3": "I hope nothing is lurking out here...",
+  "gui.maidoverdrive.household.chest": "Chest",
+  "gui.maidoverdrive.household.chest_help": "Click to pick her chest. Shift-click to pick an overflow chest.",
+  "gui.maidoverdrive.household.chest_name": "Chest: %s",
+  "gui.maidoverdrive.household.overflow_name": "Overflow: %s",
+  "gui.maidoverdrive.household.today": "Done today: %s",
+  "gui.maidoverdrive.household.no_chest": "None linked",
+  "gui.maidoverdrive.household.far_chest": "Not loaded",
+  "gui.maidoverdrive.household.missing_chest": "Missing",
+  "message.maidoverdrive.link.pick": "Right-click the chest for %s. Click any other block to cancel.",
+  "message.maidoverdrive.link.pick_overflow": "Right-click the OVERFLOW chest for %s. Click any other block to cancel.",
+  "message.maidoverdrive.link.cancelled": "Chest linking cancelled.",
+  "message.maidoverdrive.link.failed": "Could not link that chest.",
+  "message.maidoverdrive.link.done": "Linked the chest for %s.",
+  "chatter.maidoverdrive.friend1": "Let's do our best together!",
+  "chatter.maidoverdrive.friend2": "Tea after this?",
+  "chatter.maidoverdrive.friend3": "You're doing great over there!"
 }

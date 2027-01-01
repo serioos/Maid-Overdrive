@@ -3,6 +3,7 @@ package com.maidoverdrive.network;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.data.BlockFilterData;
 import com.maidoverdrive.data.OverdriveTaskDataKeys;
+import com.maidoverdrive.event.ChestLinkEvents;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidSettings;
 import net.minecraft.network.FriendlyByteBuf;
@@ -16,7 +17,7 @@ import java.util.function.Supplier;
 
 /** C2S: a button pressed in the household menu. */
 public class HouseholdActionPacket {
-    public enum Action { FIND, TOGGLE_DEPOSIT, TOGGLE_ATTACK, TOGGLE_CHAT, SET_HOME, SET_FOLLOW }
+    public enum Action { FIND, TOGGLE_DEPOSIT, TOGGLE_ATTACK, TOGGLE_CHAT, SET_HOME, SET_FOLLOW, LINK_CHEST, LINK_OVERFLOW }
 
     private final int maidEntityId;
     private final Action action;
@@ -78,6 +79,8 @@ public class HouseholdActionPacket {
                         }
                     }
                 }
+                case LINK_CHEST -> ChestLinkEvents.begin(sender, maid, false);
+                case LINK_OVERFLOW -> ChestLinkEvents.begin(sender, maid, true);
                 default -> { }
             }
             HouseholdReportPacket.send(sender, true);

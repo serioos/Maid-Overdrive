@@ -9,6 +9,7 @@ import com.maidoverdrive.util.MaidSettings;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -19,7 +20,7 @@ import java.util.List;
 public class HouseholdScreen extends Screen {
     private static final int WIDTH = 310;
     private static final int ROW = 48;
-    private static final int TEXT_WIDTH = 150;
+    private static final int TEXT_WIDTH = 108;
 
     private List<HouseholdReportPacket.Entry> entries;
     private int page;
@@ -52,6 +53,13 @@ public class HouseholdScreen extends Screen {
         int end = Math.min(entries.size(), (page + 1) * perPage);
         for (int i = page * perPage; i < end; i++) {
             HouseholdReportPacket.Entry e = entries.get(i);
+            addRenderableWidget(Button.builder(Component.translatable("gui.maidoverdrive.household.chest"), b -> {
+                send(e, hasShiftDown() ? HouseholdActionPacket.Action.LINK_OVERFLOW
+                        : HouseholdActionPacket.Action.LINK_CHEST);
+                onClose();
+            }).bounds(left + 112, y + 2, 42, 20)
+                    .tooltip(Tooltip.create(Component.translatable("gui.maidoverdrive.household.chest_help")))
+                    .build());
             addRenderableWidget(Button.builder(Component.translatable("gui.maidoverdrive.household.find"), b -> {
                 send(e, HouseholdActionPacket.Action.FIND);
                 onClose();
@@ -141,6 +149,9 @@ public class HouseholdScreen extends Screen {
             if (mouseX >= left && mouseX < left + TEXT_WIDTH && mouseY >= y && mouseY < y + 23) {
                 graphics.renderComponentTooltip(font, List.of(first,
                         Component.translatable("gui.maidoverdrive.household.rank", e.rank(), e.total()),
+                        Component.translatable("gui.maidoverdrive.household.today", e.today()),
+                        Component.translatable("gui.maidoverdrive.household.chest_name", e.chest()),
+                        Component.translatable("gui.maidoverdrive.household.overflow_name", e.overflow()),
                         second), mouseX, mouseY);
             }
             y += ROW;
