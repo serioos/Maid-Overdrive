@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.util.BlockSnapshot;
 import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.event.ForgeEventFactory;
+import net.minecraftforge.fml.ModList;
 
 import java.util.UUID;
 
@@ -29,6 +30,18 @@ public final class MaidPermissions {
             return FakePlayerFactory.getMinecraft(level);
         }
         return FakePlayerFactory.get(level, new GameProfile(ownerId, "[Maid]"));
+    }
+
+    /**
+     * Identity for breaking blocks. Tree-physics mods can treat a break in the owner's name as the
+     * owner chopping by hand, so with Felled installed the maid always uses the stand-in.
+     */
+    public static ServerPlayer resolveBreakActor(ServerLevel level, EntityMaid maid) {
+        UUID ownerId = maid.getOwnerUUID();
+        if (ownerId != null && ModList.get().isLoaded("felled")) {
+            return FakePlayerFactory.get(level, new GameProfile(ownerId, "[Maid]"));
+        }
+        return resolveActor(level, maid);
     }
 
     /** Places a block, firing the Forge place event and rolling back if anything cancels it. */

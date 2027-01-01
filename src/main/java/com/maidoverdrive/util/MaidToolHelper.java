@@ -330,7 +330,7 @@ public final class MaidToolHelper {
                 : null;
 
         // Fire Forge BlockEvent.BreakEvent so claim/protection mods and break listeners work properly
-        ServerPlayer actor = MaidPermissions.resolveActor(level, maid);
+        ServerPlayer actor = MaidPermissions.resolveBreakActor(level, maid);
         if (!level.mayInteract(actor, pos)) {
             return false;
         }
