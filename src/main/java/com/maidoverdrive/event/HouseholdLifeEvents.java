@@ -5,6 +5,7 @@ import com.maidoverdrive.MaidOverdriveMod;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.util.MaidChatter;
 import com.maidoverdrive.util.MaidJobLog;
+import com.maidoverdrive.util.MasterMishaps;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
@@ -15,6 +16,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -26,6 +29,14 @@ public final class HouseholdLifeEvents {
     private static final String REPORT_DAY = "MaidOverdriveReportDay";
     private static final String GIFT_DAY = "MaidOverdriveGiftDay";
     private static final long DUSK = 12000L;
+
+    // LOWEST, so a death that a totem or another mod cancels is not remembered
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onDeath(LivingDeathEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            MasterMishaps.record(player, event.getSource());
+        }
+    }
 
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {

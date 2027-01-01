@@ -9,6 +9,7 @@ import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.util.MaidChatter;
 import com.maidoverdrive.util.MaidTrait;
+import com.maidoverdrive.util.MasterMishaps;
 import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -174,7 +175,7 @@ public class MaidTeaBreakBehavior extends Behavior<EntityMaid> {
         }
         if (!party.caught && ownerListening(maid)) {
             party.caught = true;
-            MaidChatter.say(maid, "caught" + (1 + maid.getRandom().nextInt(4)));
+            MaidChatter.say(maid, "caught" + (1 + maid.getRandom().nextInt(8)));
         } else if (turn >= 2 && elapsed % LINE_GAP == 0L && talking == maid) {
             gossip(maid, turn);
         }
@@ -213,11 +214,14 @@ public class MaidTeaBreakBehavior extends Behavior<EntityMaid> {
     /** What she says depends on how fond of her master she is. */
     private static void gossip(EntityMaid maid, int turn) {
         if (turn % 3 == 1) {
-            MaidChatter.say(maid, "react" + (1 + maid.getRandom().nextInt(5)));
+            MaidChatter.say(maid, "react" + (1 + maid.getRandom().nextInt(12)));
             return;
         }
         int fondness = maid.getFavorabilityManager().getLevel();
-        MaidChatter.say(maid, "gossip" + fondness + "_" + (1 + maid.getRandom().nextInt(6)));
+        // Every other story is about how the master last met their end, if they ever have
+        String mishap = maid.getRandom().nextBoolean() ? MasterMishaps.remark(maid) : null;
+        MaidChatter.say(maid, mishap != null ? mishap
+                : "gossip" + fondness + "_" + (1 + maid.getRandom().nextInt(14)));
     }
 
     @Override

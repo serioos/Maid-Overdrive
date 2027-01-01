@@ -34,10 +34,12 @@ public final class MaidChatter {
                     other -> other != maid && other.getOwnerUUID() != null
                             && other.getOwnerUUID().equals(maid.getOwnerUUID())).isEmpty();
             if (company && maid.getRandom().nextBoolean()) {
-                say(maid, "friend" + (1 + maid.getRandom().nextInt(3)));
+                say(maid, "friend" + (1 + maid.getRandom().nextInt(8)));
             } else {
                 String kind = maid.level().isNight() ? "night" : "work";
-                say(maid, kind + (1 + maid.getRandom().nextInt(3)));
+                String mishap = maid.getRandom().nextInt(4) == 0 ? MasterMishaps.remark(maid) : null;
+                int lines = kind.equals("night") ? 10 : 10;
+                say(maid, mishap != null ? mishap : kind + (1 + maid.getRandom().nextInt(lines)));
             }
         }
     }
