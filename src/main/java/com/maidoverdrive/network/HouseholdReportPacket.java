@@ -6,6 +6,7 @@ import com.maidoverdrive.data.MaidStatus;
 import com.maidoverdrive.gui.ClientHouseholdHelper;
 import com.maidoverdrive.util.BlockFilterHelper;
 import com.maidoverdrive.util.MaidJobLog;
+import com.maidoverdrive.util.MaidSettings;
 import com.maidoverdrive.util.MaidStatusTracker;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
@@ -27,7 +28,8 @@ public class HouseholdReportPacket {
     private static final int MAX_ENTRIES = 100;
 
     public record Entry(int entityId, Component name, Component job, Component rank, int total,
-                        int distance, MaidStatus status, boolean autoDeposit, boolean autoAttack) {}
+                        int distance, MaidStatus status, boolean autoDeposit, boolean autoAttack,
+                        int homeRadius, int followRadius, boolean chatty) {}
 
     private final List<Entry> entries;
     private final boolean refresh;
@@ -47,7 +49,8 @@ public class HouseholdReportPacket {
             int total = MaidJobLog.total(maid);
             entries.add(new Entry(maid.getId(), maid.getDisplayName(), maid.getTask().getName(),
                     MaidJobLog.rank(total), total, (int) maid.distanceTo(player),
-                    MaidStatusTracker.getServerStatus(maid), data.isAutoDeposit(), data.isAutoAttack()));
+                    MaidStatusTracker.getServerStatus(maid), data.isAutoDeposit(), data.isAutoAttack(),
+                    data.getWorkRadius(), MaidSettings.followRadius(maid), MaidSettings.chatty(maid)));
         }
         OverdriveNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                 new HouseholdReportPacket(entries, refresh));
@@ -66,6 +69,9 @@ public class HouseholdReportPacket {
             buf.writeEnum(e.status());
             buf.writeBoolean(e.autoDeposit());
             buf.writeBoolean(e.autoAttack());
+            buf.writeVarInt(e.homeRadius());
+            buf.writeVarInt(e.followRadius());
+            buf.writeBoolean(e.chatty());
         }
     }
 
@@ -79,7 +85,8 @@ public class HouseholdReportPacket {
         for (int i = 0; i < size; i++) {
             entries.add(new Entry(buf.readVarInt(), buf.readComponent(), buf.readComponent(),
                     buf.readComponent(), buf.readVarInt(), buf.readVarInt(),
-                    buf.readEnum(MaidStatus.class), buf.readBoolean(), buf.readBoolean()));
+                    buf.readEnum(MaidStatus.class), buf.readBoolean(), buf.readBoolean(),
+                    buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
         }
         return new HouseholdReportPacket(entries, refresh);
     }

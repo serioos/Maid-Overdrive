@@ -8,6 +8,8 @@
     "MaidCheckRateTaskAccessor",
     "MixinCampfireBlockEntity",
     "MixinMaidCheckRateTask",
+    "MixinMaidFollowOwnerTask",
+    "MixinSchedulePos",
     "MixinMaidMoveToBlockTask"
   ],
   "client": [

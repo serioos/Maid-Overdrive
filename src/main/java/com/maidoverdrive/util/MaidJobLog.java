@@ -24,6 +24,7 @@ public final class MaidJobLog {
         int after = before + amount;
         work.putInt(job, after);
         data.put(ROOT, work);
+        MaidChatter.working(maid);
         if (rankIndex(after) > rankIndex(before)) {
             celebrate(maid, rank(after));
         }

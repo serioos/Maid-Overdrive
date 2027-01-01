@@ -223,5 +223,21 @@
   "gui.maidoverdrive.household.attack": "Attack",
   "gui.maidoverdrive.household.row": "%s: %s",
   "gui.maidoverdrive.household.detail": "%s blocks. %s",
-  "gui.maidoverdrive.household.rank": "Rank: %s (%s done)"
+  "gui.maidoverdrive.household.rank": "Rank: %s (%s done)",
+  "gui.maidoverdrive.household.chat": "Chat",
+  "gui.maidoverdrive.household.auto": "Auto",
+  "gui.maidoverdrive.household.home": "Home: %s",
+  "gui.maidoverdrive.household.follow": "Follow: %s",
+  "chatter.maidoverdrive.inventory_full": "My backpack is full, Master!",
+  "chatter.maidoverdrive.tool_low": "This tool is about to break...",
+  "chatter.maidoverdrive.chest_full": "The chest is full. I need more room!",
+  "chatter.maidoverdrive.no_tool": "I need a tool for this job.",
+  "chatter.maidoverdrive.no_supplies": "I've run out of supplies.",
+  "chatter.maidoverdrive.no_chest": "Where should I put these? I have no chest.",
+  "chatter.maidoverdrive.work1": "Another one done!",
+  "chatter.maidoverdrive.work2": "I'm getting good at this.",
+  "chatter.maidoverdrive.work3": "Humming while I work~",
+  "chatter.maidoverdrive.night1": "Working late tonight.",
+  "chatter.maidoverdrive.night2": "The stars are pretty, aren't they?",
+  "chatter.maidoverdrive.night3": "I hope nothing is lurking out here..."
 }

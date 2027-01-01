@@ -37,6 +37,7 @@ public final class MaidStatusTracker {
         }
         MaidStatus prev = SERVER_STATUS.getOrDefault(maid.getUUID(), MaidStatus.NONE);
         if (prev != status) {
+            MaidChatter.problem(maid, status);
             if (status == MaidStatus.NONE) {
                 SERVER_STATUS.remove(maid.getUUID());
             } else {
