@@ -1,5 +1,6 @@
 package com.maidoverdrive.ai.task;
 
+import com.maidoverdrive.util.MaidJobLog;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.config.MaidOverdriveConfig;
@@ -320,6 +321,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
 
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.SHEEP_SHEAR, 0.9f, 1.0f);
+        MaidJobLog.record(maid, 1);
         if (shears.isDamageableItem()) {
             shears.hurtAndBreak(1, maid, m -> m.broadcastBreakEvent(EquipmentSlot.MAINHAND));
         }
@@ -341,6 +343,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         MaidInventoryHelper.giveToMaidOrChestOrDrop(level, maid, milk, cachedChest);
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.COW_MILK, 0.8f, 1.0f);
+        MaidJobLog.record(maid, 1);
     }
 
     private void performBreed(ServerLevel level, EntityMaid maid, Animal animal) {
@@ -351,6 +354,7 @@ public class MaidRancherTask extends Behavior<EntityMaid> {
         animal.setInLove(null);
         maid.swing(InteractionHand.MAIN_HAND);
         maid.playSound(SoundEvents.GENERIC_EAT, 0.7f, 1.0f);
+        MaidJobLog.record(maid, 1);
     }
 
     private void performButcher(ServerLevel level, EntityMaid maid, Animal animal) {

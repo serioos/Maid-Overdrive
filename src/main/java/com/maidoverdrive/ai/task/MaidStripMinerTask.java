@@ -1,5 +1,6 @@
 package com.maidoverdrive.ai.task;
 
+import com.maidoverdrive.util.MaidPermissions;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.ai.core.MaidSmartDepositBehavior;
@@ -523,7 +524,7 @@ public class MaidStripMinerTask extends Behavior<EntityMaid> {
                 }
                 ItemStack one = inv.extractItem(i, 1, false);
                 if (one.isEmpty()) continue;
-                if (level.setBlock(pos, placeState, Block.UPDATE_ALL)) {
+                if (MaidPermissions.placeBlock(level, maid, pos, placeState)) {
                     level.playSound(null, pos, SoundEvents.STONE_PLACE, SoundSource.BLOCKS, 0.7f, 1.0f);
                     maid.swing(InteractionHand.MAIN_HAND);
                     return true;

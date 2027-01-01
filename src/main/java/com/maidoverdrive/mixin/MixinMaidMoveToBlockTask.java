@@ -25,7 +25,9 @@ public abstract class MixinMaidMoveToBlockTask extends MaidCheckRateTask {
 
     @Inject(method = "searchForDestination", at = @At("TAIL"))
     private void maidoverdrive$tightenCooldownWhenActive(ServerLevel worldIn, EntityMaid maid, CallbackInfo ci) {
-        if (!MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get()) {
+        if (!MaidOverdriveConfig.ENABLE_AI_OPTIMIZATION.get()
+                || (MaidOverdriveConfig.AI_OPTIMIZE_OVERDRIVE_ONLY.get()
+                && !this.getClass().getName().startsWith("com.maidoverdrive."))) {
             return;
         }
         if (maid.getBrain().hasMemoryValue(InitEntities.TARGET_POS.get())) {

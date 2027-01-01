@@ -1,5 +1,6 @@
 package com.maidoverdrive.ai.task;
 
+import com.maidoverdrive.util.MaidPermissions;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.google.common.collect.ImmutableMap;
 import com.maidoverdrive.ai.core.MaidStuckRecoveryBehavior;
@@ -283,7 +284,7 @@ public class MaidLighterTask extends Behavior<EntityMaid> {
         BlockState torchState = torchStack.is(Items.SOUL_TORCH)
                 ? Blocks.SOUL_TORCH.defaultBlockState()
                 : Blocks.TORCH.defaultBlockState();
-        if (level.setBlock(pos, torchState, Block.UPDATE_ALL)) {
+        if (MaidPermissions.placeBlock(level, maid, pos, torchState)) {
             level.playSound(null, pos, SoundEvents.WOOD_PLACE, SoundSource.BLOCKS, 0.8f, 1.0f);
             maid.swing(InteractionHand.MAIN_HAND);
             return true;

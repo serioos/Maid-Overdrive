@@ -1,5 +1,6 @@
 package com.maidoverdrive.ai.task;
 
+import com.maidoverdrive.util.MaidPermissions;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.init.InitEntities;
 import com.google.common.collect.ImmutableMap;
@@ -206,7 +207,7 @@ public class MaidLumberjackPlantTask extends Behavior<EntityMaid> {
             if (extracted.isEmpty()) {
                 continue;
             }
-            if (level.setBlock(plantPos, saplingState, Block.UPDATE_ALL)) {
+            if (MaidPermissions.placeBlock(level, maid, plantPos, saplingState)) {
                 level.playSound(null, plantPos, saplingState.getSoundType().getPlaceSound(),
                         SoundSource.BLOCKS, 0.8f, 1.0f);
                 maid.swing(InteractionHand.MAIN_HAND);

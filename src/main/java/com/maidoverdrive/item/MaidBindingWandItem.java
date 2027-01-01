@@ -1,5 +1,12 @@
 package com.maidoverdrive.item;
 
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.effect.MobEffectInstance;
+import com.maidoverdrive.util.MaidJobLog;
+import com.maidoverdrive.util.MaidStatusTracker;
+import com.maidoverdrive.data.MaidStatus;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.maidoverdrive.config.MaidOverdriveConfig;
 import com.maidoverdrive.data.BlockFilterData;
@@ -146,6 +153,31 @@ public class MaidBindingWandItem extends Item {
         return !storedDim.equals(targetLevel.dimension().location().toString());
     }
 
+    /** Lists the player's loaded maids nearby and makes them glow briefly. */
+    private void sendHouseholdReport(Level level, Player player) {
+        List<EntityMaid> maids = level.getEntitiesOfClass(EntityMaid.class,
+                player.getBoundingBox().inflate(96.0D), m -> m.isAlive() && m.isOwnedBy(player));
+        if (maids.isEmpty()) {
+            player.displayClientMessage(Component.translatable("message.maidoverdrive.report.none")
+                    .withStyle(ChatFormatting.YELLOW), false);
+            return;
+        }
+        maids.sort(Comparator.comparingDouble((EntityMaid m) -> m.distanceToSqr(player)));
+        player.displayClientMessage(Component.translatable("message.maidoverdrive.report.title", maids.size())
+                .withStyle(ChatFormatting.LIGHT_PURPLE), false);
+        for (EntityMaid maid : maids) {
+            MaidStatus status = MaidStatusTracker.getServerStatus(maid);
+            Component state = status == MaidStatus.NONE
+                    ? Component.translatable("message.maidoverdrive.report.ok").withStyle(ChatFormatting.GREEN)
+                    : status.getShortLabel().copy().withStyle(status.getChatFormatting());
+            int total = MaidJobLog.total(maid);
+            player.displayClientMessage(Component.translatable("message.maidoverdrive.report.line",
+                    maid.getDisplayName(), maid.getTask().getName(), MaidJobLog.rank(total), total,
+                    (int) maid.distanceTo(player), state), false);
+            maid.addEffect(new MobEffectInstance(MobEffects.GLOWING, 100, 0, false, false));
+        }
+    }
+
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
@@ -167,7 +199,13 @@ public class MaidBindingWandItem extends Item {
             }
             return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
         }
-        return InteractionResultHolder.pass(stack);
+        if (getPlayerPOVHitResult(level, player, ClipContext.Fluid.NONE).getType() != HitResult.Type.MISS) {
+            return InteractionResultHolder.pass(stack);
+        }
+        if (!level.isClientSide) {
+            sendHouseholdReport(level, player);
+        }
+        return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
 
     @Override
@@ -558,5 +596,6 @@ public class MaidBindingWandItem extends Item {
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help4").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help5").withStyle(ChatFormatting.AQUA));
         tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help6").withStyle(ChatFormatting.AQUA));
+        tooltip.add(Component.translatable("item.maidoverdrive.binding_wand.tooltip.help7").withStyle(ChatFormatting.AQUA));
     }
 }

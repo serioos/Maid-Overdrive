@@ -21,7 +21,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.common.ToolActions;
-import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.items.ItemHandlerHelper;
 import org.jetbrains.annotations.Nullable;
@@ -331,7 +330,10 @@ public final class MaidToolHelper {
                 : null;
 
         // Fire Forge BlockEvent.BreakEvent so claim/protection mods and break listeners work properly
-        ServerPlayer actor = resolveBreakActor(level, maid);
+        ServerPlayer actor = MaidPermissions.resolveActor(level, maid);
+        if (!level.mayInteract(actor, pos)) {
+            return false;
+        }
         int eventExp = ForgeHooks.onBlockBreakEvent(level, GameType.SURVIVAL, actor, pos);
         if (eventExp == -1) {
             return false;
@@ -347,6 +349,7 @@ public final class MaidToolHelper {
         boolean removed = level.setBlock(pos, replacement, Block.UPDATE_ALL);
         if (removed) {
             level.levelEvent(2001, pos, Block.getId(state));
+            MaidJobLog.record(maid, 1);
             for (ItemStack drop : drops) {
                 if (drop.isEmpty()) {
                     continue;
@@ -370,13 +373,6 @@ public final class MaidToolHelper {
         return removed;
     }
 
-    private static ServerPlayer resolveBreakActor(ServerLevel level, EntityMaid maid) {
-        LivingEntity owner = maid.getOwner();
-        if (owner instanceof ServerPlayer ownerPlayer && ownerPlayer.level() == level) {
-            return ownerPlayer;
-        }
-        return FakePlayerFactory.getMinecraft(level);
-    }
 
 
     /**

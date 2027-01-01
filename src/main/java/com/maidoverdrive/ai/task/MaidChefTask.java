@@ -436,7 +436,8 @@ public class MaidChefTask extends Behavior<EntityMaid> {
         // 4. Refuel from input chest
         if (fuel.isEmpty() && !input.isEmpty()) {
             ItemStack extractedFuel = MaidChestHelper.extractMatching(inChest,
-                    stack -> ForgeHooks.getBurnTime(stack, recipeType) > 0, 16);
+                    stack -> !MaidInventoryHelper.isPrecious(stack)
+                            && ForgeHooks.getBurnTime(stack, recipeType) > 0, 16);
             if (!extractedFuel.isEmpty()) {
                 furnace.setItem(1, extractedFuel);
                 acted = true;

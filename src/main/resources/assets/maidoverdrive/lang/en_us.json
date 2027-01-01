@@ -207,5 +207,16 @@
   "gui.maidoverdrive.preset.potions": "Potions & Brewing",
   "gui.maidoverdrive.preset.books_magic": "Books & Magic",
   "gui.maidoverdrive.preset.dyes_colors": "Dyes & Colors",
-  "gui.maidoverdrive.preset.nether_end": "Nether & End"
+  "gui.maidoverdrive.preset.nether_end": "Nether & End",
+  "item.maidoverdrive.binding_wand.tooltip.help7": "Right-Click empty air for a household report",
+  "message.maidoverdrive.report.title": "Household report: %s maid(s) nearby",
+  "message.maidoverdrive.report.line": "%s: %s (%s, %s done), %s blocks away. %s",
+  "message.maidoverdrive.report.ok": "No problems reported",
+  "message.maidoverdrive.report.none": "None of your maids are loaded within 96 blocks.",
+  "message.maidoverdrive.rank_up": "%s earned a new rank: %s %s!",
+  "rank.maidoverdrive.trainee": "Trainee",
+  "rank.maidoverdrive.helper": "Helpful",
+  "rank.maidoverdrive.skilled": "Skilled",
+  "rank.maidoverdrive.expert": "Expert",
+  "rank.maidoverdrive.head": "Head"
 }

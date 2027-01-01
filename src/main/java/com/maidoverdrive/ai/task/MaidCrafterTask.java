@@ -323,7 +323,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
                 for (int i = 0; i < counts.length; i++) {
                     if (counts[i] <= 0) continue;
                     ItemStack stack = chest.getStackInSlot(i);
-                    if (ing.test(stack)) {
+                    if (!MaidInventoryHelper.isPrecious(stack) && ing.test(stack)) {
                         counts[i]--;
                         grid.setItem(item.gridSlot(), stack.copyWithCount(1));
                         matched = true;
@@ -361,7 +361,7 @@ public class MaidCrafterTask extends Behavior<EntityMaid> {
             for (IItemHandler chest : chests) {
                 for (int i = 0; i < chest.getSlots(); i++) {
                     ItemStack stack = chest.getStackInSlot(i);
-                    if (!stack.isEmpty() && ing.test(stack)) {
+                    if (!stack.isEmpty() && !MaidInventoryHelper.isPrecious(stack) && ing.test(stack)) {
                         ItemStack extracted = chest.extractItem(i, 1, false);
                         if (!extracted.isEmpty()) {
                             consumed.add(new ConsumedItem(chest, extracted));

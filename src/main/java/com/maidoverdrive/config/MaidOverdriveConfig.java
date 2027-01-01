@@ -78,7 +78,7 @@ public final class MaidOverdriveConfig {
                 .define("enableAiOptimization", true);
         AI_OPTIMIZE_OVERDRIVE_ONLY = b
                 .comment("When true, apply AI check-rate multiplier only to Maid Overdrive tasks rather than all vanilla TLM tasks.")
-                .define("aiOptimizeOverdriveOnly", false);
+                .define("aiOptimizeOwnTasksOnly", true);
         AI_CHECK_RATE_MULTIPLIER = b
                 .comment("Multiplier applied to MaidCheckRateTask cooldowns (lower = faster reaction, 1.0 = vanilla TLM).")
                 .defineInRange("aiCheckRateMultiplier", 0.35D, 0.1D, 1.0D);
