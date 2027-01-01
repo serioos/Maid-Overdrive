@@ -39,7 +39,10 @@ public final class MaidPermissions {
     public static ServerPlayer resolveBreakActor(ServerLevel level, EntityMaid maid) {
         UUID ownerId = maid.getOwnerUUID();
         if (ownerId != null && ModList.get().isLoaded("felled")) {
-            return FakePlayerFactory.get(level, new GameProfile(ownerId, "[Maid]"));
+            ServerPlayer standIn = FakePlayerFactory.get(level, new GameProfile(ownerId, "[Maid]"));
+            // Felled's "sneak to chop normally" rule: a sneaking breaker never topples the tree by accident
+            standIn.setShiftKeyDown(true);
+            return standIn;
         }
         return resolveActor(level, maid);
     }

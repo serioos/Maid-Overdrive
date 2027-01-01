@@ -5,6 +5,8 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class MaidOverdriveConfig {
     public static final ForgeConfigSpec SPEC;
 
+    public static final ForgeConfigSpec.BooleanValue FELLED_PHYSICS_FELLING;
+
     // AI Optimization & Global Upgrades
     public static final ForgeConfigSpec.BooleanValue ENABLE_AI_OPTIMIZATION;
     public static final ForgeConfigSpec.BooleanValue AI_OPTIMIZE_OVERDRIVE_ONLY;
@@ -71,6 +73,12 @@ public final class MaidOverdriveConfig {
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
+
+        b.push("compat");
+        FELLED_PHYSICS_FELLING = b
+                .comment("With the Felled mod installed, lumberjack maids topple trees and chop up the fallen trunks.")
+                .define("felledPhysicsFelling", true);
+        b.pop();
 
         b.push("ai_optimization");
         ENABLE_AI_OPTIMIZATION = b

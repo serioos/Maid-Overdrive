@@ -12,6 +12,10 @@ import com.maidoverdrive.util.MaidInventoryHelper;
 import com.maidoverdrive.util.MaidToolHelper;
 import com.maidoverdrive.util.TreeDetector;
 import net.minecraft.core.BlockPos;
+import net.minecraftforge.common.ForgeHooks;
+import net.minecraft.world.level.GameType;
+import net.minecraft.server.level.ServerPlayer;
+import com.maidoverdrive.util.FelledCompat;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -89,6 +93,10 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
 
                 if (profile.isVeinMode()) {
                     List<BlockPos> treeLogs = TreeDetector.collectTreeLogs(level, maid, targetPos, logBlock);
+                    // With Felled: cut the base, let the rest topple, and chop it up where it lands
+                    if (tryFellWithPhysics(level, maid, treeLogs, linkedChest, felledPositions)) {
+                        treeLogs = List.of();
+                    }
                     for (BlockPos logPos : treeLogs) {
                         if (!MaidChestHelper.hasEmptySlot(maid)) {
                             break;
@@ -167,6 +175,35 @@ public class MaidLumberjackChopTask extends Behavior<EntityMaid> {
             maid.getBrain().eraseMemory(InitEntities.TARGET_POS.get());
             maid.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
         });
+    }
+
+    /**
+     * Cuts the tree's lowest logs and hands the rest to Felled. Returns false if Felled is not in play,
+     * any part of the tree is protected, or nothing fell, so the caller carries on chopping normally.
+     */
+    private boolean tryFellWithPhysics(ServerLevel level, EntityMaid maid, List<BlockPos> treeLogs,
+                                       BlockPos linkedChest, List<BlockPos> felledPositions) {
+        if (treeLogs.size() < 2 || !FelledCompat.canFell()) {
+            return false;
+        }
+        int baseY = treeLogs.stream().mapToInt(BlockPos::getY).min().getAsInt();
+        List<BlockPos> base = treeLogs.stream().filter(p -> p.getY() == baseY).toList();
+        ServerPlayer actor = MaidPermissions.resolveBreakActor(level, maid);
+        for (BlockPos pos : treeLogs) {
+            // Falling takes the upper logs without break events, so ask about each of them first
+            if (pos.getY() != baseY && (!level.mayInteract(actor, pos)
+                    || ForgeHooks.onBlockBreakEvent(level, GameType.SURVIVAL, actor, pos) == -1)) {
+                return false;
+            }
+        }
+        List<BlockPos> cut = new ArrayList<>();
+        for (BlockPos pos : base) {
+            if (MaidToolHelper.breakBlockWithTool(level, maid, pos, linkedChest)) {
+                cut.add(pos);
+                felledPositions.add(pos);
+            }
+        }
+        return cut.size() == base.size() && FelledCompat.fell(level, maid, cut);
     }
 
     private ReplantResult tryReplantSapling(ServerLevel level, EntityMaid maid, BlockPos plantPos,
